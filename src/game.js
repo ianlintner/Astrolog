@@ -10,7 +10,7 @@ import { AICompetitorManager } from './modules/AICompetitor.js';
 import { SaveManager } from './modules/SaveManager.js';
 import { Random, seedFromSearch } from './modules/Random.js';
 import { Charter, isBetterResult, resultFrom } from './modules/Charter.js';
-import { dailyUpkeep } from './modules/Economy.js';
+import { dailyUpkeep, MarketPressure } from './modules/Economy.js';
 
 const BEST_RESULT_KEY = 'astrolog-best';
 
@@ -39,10 +39,13 @@ class Game {
         this.gameState = new GameState();
         this.starSystemManager = new StarSystemManager(this.gameState, this.random);
         this.vehicleManager = new VehicleManager();
+        // One pressure model shared by player and AI routes; no DOM, no timers.
+        this.marketPressure = new MarketPressure();
         this.routeManager = new RouteManager(
             this.gameState,
             this.starSystemManager,
-            this.vehicleManager
+            this.vehicleManager,
+            this.marketPressure
         );
 
         // Initialize AI competitor manager
@@ -51,8 +54,14 @@ class Game {
             this.starSystemManager,
             this.vehicleManager,
             this.routeManager,
-            this.random
+            this.random,
+            this.marketPressure
         );
+        this.routeManager.aiCompetitorManager = this.aiCompetitorManager;
+        this.marketPressure.sourceFns = [
+            () => this.routeManager.routes,
+            () => this.aiCompetitorManager.aiPlayers.flatMap((ai) => ai.routes),
+        ];
 
         // Try to load saved game, otherwise start new game
         if (savedGame) {
@@ -60,6 +69,7 @@ class Game {
         } else {
             this.startNewGame();
         }
+        this.marketPressure.refresh();
 
         // Initialize renderer
         this.renderer = new Renderer(
@@ -83,7 +93,8 @@ class Game {
             this.vehicleManager,
             this.routeManager,
             this.aiCompetitorManager,
-            this.charter
+            this.charter,
+            this.marketPressure
         );
 
         // Pass save/reset functions to UI manager
@@ -186,6 +197,9 @@ class Game {
 
         this.gameState.advanceDay();
 
+        // Smoothed market pressure decays daily; today's trips use today's margins.
+        this.marketPressure.refresh();
+
         // Player maintains trade rights
         this.gameState.maintainTradeRights(this.routeManager);
 
@@ -208,6 +222,8 @@ class Game {
         });
 
         this.uiManager.updateStats();
+        this.uiManager.updateRouteList();
+        this.uiManager.updateSelectedSystemUI();
 
         const transition = this.charter.check(this.gameState);
         if (transition) this.onCharterEnd();
@@ -259,6 +275,7 @@ class Game {
         this.vehicleManager.vehicles = [];
         this.routeManager.routes = [];
         this.aiCompetitorManager.aiPlayers = [];
+        this.marketPressure.reset();
         this.charter = new Charter();
 
         this.uiManager.setCharter(this.charter);

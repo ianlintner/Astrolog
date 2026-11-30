@@ -3,10 +3,12 @@ import { BALANCE } from './balance.js';
 import { deliveryProfit, fuelCost, netDailyIncome, tripDays, tripProgress } from './Economy.js';
 
 export class RouteManager {
-    constructor(gameState, starSystemManager, vehicleManager) {
+    constructor(gameState, starSystemManager, vehicleManager, marketPressure = null) {
         this.gameState = gameState;
         this.starSystemManager = starSystemManager;
         this.vehicleManager = vehicleManager;
+        this.marketPressure = marketPressure;
+        this.aiCompetitorManager = null; // wired by Game once the AI manager exists
         this.routes = [];
     }
 
@@ -42,6 +44,21 @@ export class RouteManager {
             return { success: false, error: `${toSystem.name} does not import this good` };
         }
 
+        // Every active player route touching a system consumes one of its port
+        // slots, at either end. Closed and AI routes do not count.
+        for (const system of [fromSystem, toSystem]) {
+            const used = this.routes.filter(
+                (r) => r.active && (r.from === system.id || r.to === system.id)
+            ).length;
+            const slots = this.gameState.getPortSlots(system.id);
+            if (used >= slots) {
+                return {
+                    success: false,
+                    error: `${system.name} has ${used}/${slots} port slots in use. Buy a Port Slot or close a route.`,
+                };
+            }
+        }
+
         const profit = importGood.price - exportGood.price;
 
         const route = {
@@ -61,7 +78,33 @@ export class RouteManager {
 
         this.routes.push(route);
         this.vehicleManager.assignVehicleToRoute(vehicleId, route.id);
+        if (this.marketPressure) {
+            route.effectiveProfit = this.marketPressure.margin(route);
+            this.marketPressure.refresh();
+        }
 
+        return { success: true, route };
+    }
+
+    // Close a route for good: the freighter goes Idle, its slot is freed and
+    // any exclusive right on the lane lapses. Inactive routes stay in the save.
+    closeRoute(routeId) {
+        const route = this.routes.find((r) => r.id === routeId);
+        if (!route) return { success: false, error: 'Route not found' };
+        if (!route.active) return { success: false, error: 'Route is already closed' };
+
+        route.active = false;
+        route.effectiveProfit = route.profit;
+        if (route.hasExclusiveRights) {
+            route.hasExclusiveRights = false;
+            this.gameState.removeTradeRight(route.id);
+        }
+        const vehicle = this.vehicleManager.getVehicle(route.vehicleId);
+        if (vehicle) {
+            vehicle.assignedRoute = null;
+            vehicle.position = 0;
+        }
+        if (this.marketPressure) this.marketPressure.refresh();
         return { success: true, route };
     }
 
@@ -128,14 +171,37 @@ export class RouteManager {
         route.hasExclusiveRights = true;
         this.gameState.addTradeRight(route.from, route.to, route.good, route.id);
 
+        // Exclusive rights are a real defence: rivals already on the lane are
+        // evicted and cannot re-enter while the right is paid for.
+        if (this.aiCompetitorManager) {
+            for (const rival of this.aiCompetitorManager.getAllAIPlayers()) {
+                for (const rivalRoute of rival.routes) {
+                    if (
+                        rivalRoute.active &&
+                        rivalRoute.from === route.from &&
+                        rivalRoute.to === route.to &&
+                        rivalRoute.good === route.good
+                    ) {
+                        rivalRoute.active = false;
+                        const vehicle = rival.vehicles.find((v) => v.id === rivalRoute.vehicleId);
+                        if (vehicle) {
+                            vehicle.assignedRoute = null;
+                            vehicle.position = 0;
+                        }
+                    }
+                }
+            }
+        }
+        if (this.marketPressure) this.marketPressure.refresh();
+
         return { success: true };
     }
 
-    // Check if a route conflicts with existing exclusive rights
+    // Check if a route conflicts with existing exclusive rights.
+    // Called from the AI's perspective: either side's right bars the AI.
     isRouteBlocked(fromId, toId, goodId, aiCompetitorManager) {
-        // Check if player has exclusive rights
         if (this.gameState.hasTradeRight(fromId, toId, goodId)) {
-            return false; // Player owns it, not blocked
+            return true; // The player's right blocks rivals too.
         }
 
         // Check if any AI has exclusive rights

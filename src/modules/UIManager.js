@@ -1,6 +1,6 @@
 // UIManager.js - UI panel management
 import { BALANCE } from './balance.js';
-import { netPerTrip, tripDays } from './Economy.js';
+import { netPerTrip, routeMargin, tripDays } from './Economy.js';
 
 export class UIManager {
     constructor(
@@ -9,7 +9,8 @@ export class UIManager {
         vehicleManager,
         routeManager,
         aiCompetitorManager,
-        charter
+        charter,
+        marketPressure = null
     ) {
         this.gameState = gameState;
         this.starSystemManager = starSystemManager;
@@ -17,6 +18,7 @@ export class UIManager {
         this.routeManager = routeManager;
         this.aiCompetitorManager = aiCompetitorManager;
         this.charter = charter;
+        this.marketPressure = marketPressure;
         this.overlayOpen = false;
 
         this.selectedSystem = null;
@@ -29,6 +31,7 @@ export class UIManager {
         this.keepTradingCallback = null;
 
         this.setupButtonListeners();
+        this.setupRouteCloseListener();
         this.setupCharterListeners();
         this.setupCharterGoalText();
     }
@@ -87,6 +90,25 @@ export class UIManager {
         document
             .getElementById('btn-buy-exclusive')
             .addEventListener('click', () => this.buyExclusiveRights());
+    }
+
+    // One delegated listener survives the route list being re-rendered.
+    setupRouteCloseListener() {
+        const list = document.getElementById('route-list');
+        if (!list) return;
+        list.addEventListener('click', (event) => {
+            const button = event.target.closest('[data-close-route]');
+            if (!button) return;
+            const routeId = parseInt(button.dataset.closeRoute, 10);
+            const route = this.routeManager.routes.find((r) => r.id === routeId);
+            const notice = route?.hasExclusiveRights
+                ? '\nExclusive trade rights on this lane will be dropped.'
+                : '';
+            if (!confirm(`Close this route? Its freighter will become Idle.${notice}`)) return;
+            const result = this.routeManager.closeRoute(routeId);
+            if (!result.success) alert(result.error);
+            this.updateAll();
+        });
     }
 
     setupSaveButtonListeners() {
@@ -173,7 +195,7 @@ export class UIManager {
             alert('Please select a star system first');
             return;
         }
-        if (!this.gameState.spend(1500)) {
+        if (!this.gameState.spend(BALANCE.portSlotCost)) {
             alert('Not enough credits!');
             return;
         }
@@ -320,6 +342,9 @@ export class UIManager {
         const depotCount = this.gameState.getDepotCount(sys.id);
         const warehouseCount = this.gameState.getWarehouseCount(sys.id);
         const slotCount = this.gameState.getPortSlots(sys.id);
+        const slotsUsed = this.routeManager.routes.filter(
+            (r) => r.active && (r.from === sys.id || r.to === sys.id)
+        ).length;
 
         let html = `
             <div class="stat clearfix">
@@ -340,18 +365,24 @@ export class UIManager {
             </div>
             <div class="stat clearfix">
                 <span class="stat-label">Port Slots:</span>
-                <span class="stat-value">${slotCount}</span>
+                <span class="stat-value">${slotsUsed} / ${slotCount} in use</span>
             </div>
             <h3>Exports (Buy)</h3>
         `;
 
         sys.exports.forEach((good) => {
-            html += `<div class="item">${good.name}: ${good.price}cr</div>`;
+            const margin = this.marketPressure?.marketMargin(sys.id, good.id, 'export');
+            const note =
+                margin === null || margin === undefined ? '' : ` · ${margin}cr/unit margin`;
+            html += `<div class="item">${good.name}: ${good.price}cr${note}</div>`;
         });
 
         html += '<h3>Imports (Sell)</h3>';
         sys.imports.forEach((good) => {
-            html += `<div class="item">${good.name}: ${good.price}cr</div>`;
+            const margin = this.marketPressure?.marketMargin(sys.id, good.id, 'import');
+            const note =
+                margin === null || margin === undefined ? '' : ` · ${margin}cr/unit margin`;
+            html += `<div class="item">${good.name}: ${good.price}cr${note}</div>`;
         });
 
         container.innerHTML = html;
@@ -396,6 +427,11 @@ export class UIManager {
             const vehicle = this.vehicleManager.getVehicle(route.vehicleId);
             const tripLength = tripDays(route.path);
             const net = netPerTrip(route, vehicle);
+            const margin = routeMargin(route);
+            const marginText =
+                margin === route.profit
+                    ? `${margin}cr/unit`
+                    : `${margin}cr/unit effective (base ${route.profit})`;
             const profitClass = net > 0 ? 'profit' : 'loss';
             const exclusiveBadge = route.hasExclusiveRights
                 ? '<span style="color: #ff0;">🔒 Exclusive</span><br>'
@@ -409,7 +445,8 @@ export class UIManager {
                     ${exclusiveBadge}
                     Trip: ${tripLength} day${tripLength === 1 ? '' : 's'}<br>
                     <span class="${profitClass}">Net/trip: ${net}cr</span> (after fuel)<br>
-                    <span class="${profitClass}">Profit: ${route.profit}cr/unit</span>
+                    <span class="${profitClass}">Margin: ${marginText}</span><br>
+                    <button type="button" data-close-route="${route.id}">Close</button>
                 </div>
             `;
         });
@@ -478,7 +515,9 @@ export class UIManager {
             return;
         }
 
-        alert('Exclusive trade rights purchased! This route is now protected from AI competition.');
+        alert(
+            'Exclusive trade rights purchased! Rivals are evicted from this lane and cannot route it while you pay maintenance.'
+        );
         this.updateAll();
     }
 

@@ -166,12 +166,12 @@ Daily Income = Income per Trip × Trips per Day × (1 + Warehouse Bonus)
 
 ### Infrastructure Costs
 
-| Item      | Cost   | Benefit             |
-| --------- | ------ | ------------------- |
-| Depot     | 500cr  | Required for routes |
-| Warehouse | 1000cr | +10% profit bonus   |
-| Transport | 2000cr | 100-unit capacity   |
-| Port Slot | 1500cr | Extra docking space |
+| Item      | Cost   | Benefit                                   |
+| --------- | ------ | ----------------------------------------- |
+| Depot     | 500cr  | Required for routes                       |
+| Warehouse | 1000cr | +10% profit bonus                         |
+| Transport | 2000cr | 100-unit capacity                         |
+| Port Slot | 1500cr | One more player route touching the system |
 
 ## Troubleshooting
 
@@ -191,6 +191,16 @@ Daily Income = Income per Trip × Trips per Day × (1 + Warehouse Bonus)
 - Systems must be connected via hyperlanes
 - Green lines show connections
 - Try different destination systems
+
+### "<system> has N/N port slots in use"
+
+- Both the origin and destination need a free slot for each player route
+- Close an idle route or select the system and Buy Port Slot (1500cr)
+
+### "Effective margin is lower than the base profit"
+
+- Rivals or your own extra routes are saturating that lane or its markets
+- Check the route list and selected-system panel, then close a route or buy exclusive rights
 
 ### "System does not export this good"
 
@@ -220,6 +230,7 @@ AI competitors will:
 - Buy transport vehicles
 - Create trade routes between systems
 - Acquire exclusive trade rights for competitive advantage
+- Chase the player's most profitable visible lanes, raising saturation on them
 - Earn credits from successful trade routes
 
 ### AI Visualization
@@ -249,8 +260,10 @@ Trade rights give you exclusive access to a specific trade route (from-to-good c
 
 #### Benefits
 
-- Locks AI out of that specific route
-- Protects your most profitable routes
+- Locks AI out of that specific lane for as long as you pay maintenance
+- **Evicts** any rival already running that origin → destination → good pair; their freighter goes Idle
+- Stops rivals from chasing that profitable pair, so its margin recovers toward base
+- Protects your most profitable routes from saturation
 - Strategic advantage in competitive markets
 
 #### Maintenance
