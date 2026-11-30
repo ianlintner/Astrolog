@@ -4,19 +4,29 @@ import {
     dailyUpkeep,
     deliveryProfit,
     fuelCost,
+    laneKey,
     netPerTrip,
+    routeMargin,
     tripDays,
     tripProgress,
 } from './Economy.js';
 import { Random } from './Random.js';
 
 export class AICompetitorManager {
-    constructor(gameState, starSystemManager, vehicleManager, routeManager, random = new Random()) {
+    constructor(
+        gameState,
+        starSystemManager,
+        vehicleManager,
+        routeManager,
+        random = new Random(),
+        marketPressure = null
+    ) {
         this.gameState = gameState;
         this.starSystemManager = starSystemManager;
         this.vehicleManager = vehicleManager;
         this.routeManager = routeManager;
         this.random = random;
+        this.marketPressure = marketPressure;
 
         this.aiPlayers = [];
     }
@@ -148,7 +158,7 @@ export class AICompetitorManager {
         const route = this.findBestRoute(aiPlayer, aiDepotSystems, availableVehicles[0]);
         if (route && availableVehicles.length > 0) {
             const vehicle = availableVehicles[0];
-            aiPlayer.routes.push({
+            const newRoute = {
                 id: `ai${aiPlayer.id}_route_${aiPlayer.routes.length}`,
                 from: route.from,
                 to: route.to,
@@ -161,15 +171,40 @@ export class AICompetitorManager {
                 tripDays: tripDays(route.path),
                 active: true,
                 hasExclusiveRights: false,
-            });
-            vehicle.assignedRoute = aiPlayer.routes[aiPlayer.routes.length - 1].id;
+            };
+            aiPlayer.routes.push(newRoute);
+            vehicle.assignedRoute = newRoute.id;
+            if (this.marketPressure) {
+                newRoute.effectiveProfit = this.marketPressure.margin(newRoute);
+                this.marketPressure.refresh();
+            }
         }
+    }
+
+    // The player's active routes are visible on the map. Rivals use their
+    // effective margins to decide which lanes and systems are worth chasing.
+    playerLaneScores() {
+        const lanes = new Map();
+        for (const route of this.routeManager.routes) {
+            if (!route.active) continue;
+            const key = laneKey(route.from, route.to, route.good);
+            const margin = routeMargin(route);
+            lanes.set(key, Math.max(lanes.get(key) ?? 0, margin));
+        }
+        return lanes;
     }
 
     findProfitableSystems() {
         // Returns system IDs sorted by profitability
         // Note: O(n²) complexity is acceptable for the expected game scale (100 systems)
         const systems = this.starSystemManager.starSystems;
+        const playerSystems = new Map();
+        for (const route of this.routeManager.routes) {
+            if (!route.active) continue;
+            for (const id of [route.from, route.to]) {
+                playerSystems.set(id, (playerSystems.get(id) ?? 0) + routeMargin(route));
+            }
+        }
         const scores = systems.map((sys) => {
             let score = 0;
             sys.exports.forEach((exp) => {
@@ -182,6 +217,8 @@ export class AICompetitorManager {
                     }
                 });
             });
+            // Rivals follow the money the player is visibly making.
+            score += (playerSystems.get(sys.id) ?? 0) * BALANCE.aiPlayerLaneBias;
             return { id: sys.id, score };
         });
 
@@ -214,6 +251,9 @@ export class AICompetitorManager {
                     sellPrice: imp.price,
                     profit: imp.price - exp.price,
                 };
+                if (this.marketPressure) {
+                    candidate.effectiveProfit = this.marketPressure.margin(candidate);
+                }
                 const netPerDay =
                     netPerTrip(candidate, vehicle) * tripProgress(path, vehicle.speed);
                 if (netPerDay > bestNetPerDay) {
@@ -227,7 +267,8 @@ export class AICompetitorManager {
 
     findBestRoute(aiPlayer, depotSystems, vehicle) {
         let bestRoute = null;
-        let bestNetPerDay = 0;
+        let bestScore = 0;
+        const playerLanes = this.playerLaneScores();
 
         for (const fromId of depotSystems) {
             const fromSystem = this.starSystemManager.getSystem(fromId);
@@ -257,6 +298,9 @@ export class AICompetitorManager {
                             sellPrice: imp.price,
                             profit: profit,
                         };
+                        if (this.marketPressure) {
+                            candidate.effectiveProfit = this.marketPressure.margin(candidate);
+                        }
                         const fromWarehouse = aiPlayer.warehouses[fromId] || 0;
                         const toWarehouse = aiPlayer.warehouses[toId] || 0;
                         const warehouseBonus = (fromWarehouse + toWarehouse) * 0.1;
@@ -264,9 +308,12 @@ export class AICompetitorManager {
                             netPerTrip(candidate, vehicle, warehouseBonus) *
                             tripProgress(path, vehicle.speed);
 
-                        // The AI ranks routes by the same shared net-income maths as the player.
-                        if (netPerDay > bestNetPerDay) {
-                            bestNetPerDay = netPerDay;
+                        // Chase the player's visible profitable lanes, but never
+                        // take a loss-making route just because it looks tempting.
+                        const playerBonus = playerLanes.get(laneKey(fromId, toId, exp.id)) ?? 0;
+                        const score = netPerDay + playerBonus * BALANCE.aiPlayerLaneBias;
+                        if (netPerDay > 0 && score > bestScore) {
+                            bestScore = score;
                             bestRoute = candidate;
                         }
                     }

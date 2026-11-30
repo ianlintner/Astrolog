@@ -108,6 +108,22 @@ test('core loop: seed, build a route, advance time, save and reset', async ({ pa
     expect(after.credits).toBeGreaterThan(before.credits);
     await expect(page.locator('#day')).toHaveText(String(after.day));
 
+    // Closing a route drops it from the list and frees its freighter.
+    const routeId = await page.evaluate(
+        (id) =>
+            window.__astrolog.routeManager.routes.find((r) => r.active && r.vehicleId === id).id,
+        spareVehicleId
+    );
+    await page.locator(`[data-close-route="${routeId}"]`).click();
+    await expect(page.locator('#route-count')).toHaveText('1');
+    await expect(page.locator('#vehicle-list')).toContainText('Status: Idle');
+    expect(
+        await page.evaluate(
+            (id) => window.__astrolog.vehicleManager.getVehicle(id).assignedRoute,
+            spareVehicleId
+        )
+    ).toBeNull();
+
     // The 60-second advance also triggers autosaves, so remove the autosaved
     // entry and stop the interval: this must prove the Save button itself works.
     await page.evaluate(() => {

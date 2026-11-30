@@ -1,4 +1,4 @@
-// Economy.js - pure, DOM-free trip and running-cost maths shared by player and AI.
+// Economy.js - pure, DOM-free trip, running-cost and market-pressure maths.
 import { BALANCE } from './balance.js';
 
 // A path of N systems crosses N-1 hyperlanes.
@@ -24,8 +24,27 @@ export function dailyUpkeep(vehicleCount) {
     return vehicleCount * BALANCE.dailyUpkeepPerVehicle;
 }
 
+// Keys used by MarketPressure: a directional lane and its two markets.
+export function laneKey(from, to, good) {
+    return `${from}>${to}:${good}`;
+}
+
+export function exportMarketKey(from, good) {
+    return `export:${from}:${good}`;
+}
+
+export function importMarketKey(to, good) {
+    return `import:${to}:${good}`;
+}
+
+// The margin a route currently earns: saturation writes effectiveProfit, and
+// routes without that field (plain test fixtures, fresh routes) use base profit.
+export function routeMargin(route) {
+    return route?.effectiveProfit ?? route?.profit ?? 0;
+}
+
 export function deliveryProfit(route, vehicle, warehouseBonus = 0) {
-    return Math.floor(route.profit * vehicle.capacity * (1 + warehouseBonus));
+    return Math.floor(routeMargin(route) * vehicle.capacity * (1 + warehouseBonus));
 }
 
 export function netPerTrip(route, vehicle, warehouseBonus = 0) {
@@ -39,7 +58,7 @@ export function grossDailyIncome(routes, vehicles) {
         if (!route.active) continue;
         const vehicle = vehicles.find((v) => v.id === route.vehicleId);
         if (!vehicle) continue;
-        total += route.profit * vehicle.capacity * tripProgress(route.path, vehicle.speed);
+        total += routeMargin(route) * vehicle.capacity * tripProgress(route.path, vehicle.speed);
     }
     return total;
 }
@@ -53,8 +72,110 @@ export function netDailyIncome(routes, vehicles, tradeRights = 0) {
         const vehicle = vehicles.find((v) => v.id === route.vehicleId);
         if (!vehicle) continue;
         const tripsPerDay = tripProgress(route.path, vehicle.speed);
-        income += (route.profit * vehicle.capacity - fuelCost(route.path)) * tripsPerDay;
+        income += (routeMargin(route) * vehicle.capacity - fuelCost(route.path)) * tripsPerDay;
     }
     const costs = dailyUpkeep(vehicles.length) + tradeRights * BALANCE.tradeRightsMaintenancePerDay;
     return Math.floor(income - costs);
+}
+
+function moveToward(current, target) {
+    if (target > current) return Math.min(target, current + BALANCE.saturationGrowthPerDay);
+    if (target < current) return Math.max(target, current - BALANCE.saturationRecoveryPerDay);
+    return current;
+}
+
+function smoothMap(map, targets) {
+    for (const key of new Set([...map.keys(), ...targets.keys()])) {
+        const next = moveToward(map.get(key) ?? 0, targets.get(key) ?? 0);
+        if (next <= 0) map.delete(key);
+        else map.set(key, next);
+    }
+}
+
+function increment(map, key) {
+    map.set(key, (map.get(key) ?? 0) + 1);
+}
+
+/**
+ * Shared, smoothed route counts for lanes and markets. Player and AI routes are
+ * supplied by source functions so both sides erode the same margins. Pure: no
+ * DOM, no timers, no game-state references.
+ */
+export class MarketPressure {
+    constructor(sourceFns = []) {
+        this.sourceFns = sourceFns;
+        this.lanes = new Map();
+        this.exportMarkets = new Map();
+        this.importMarkets = new Map();
+    }
+
+    reset() {
+        this.lanes.clear();
+        this.exportMarkets.clear();
+        this.importMarkets.clear();
+    }
+
+    allRoutes() {
+        return this.sourceFns.flatMap((source) => source());
+    }
+
+    // Move the smoothed counts toward today's active-route counts. Filling is
+    // quicker than recovery, so a new rival is felt at once and its exit is not.
+    update(routes) {
+        const lanes = new Map();
+        const exports = new Map();
+        const imports = new Map();
+        for (const route of routes) {
+            if (!route.active) continue;
+            increment(lanes, laneKey(route.from, route.to, route.good));
+            increment(exports, exportMarketKey(route.from, route.good));
+            increment(imports, importMarketKey(route.to, route.good));
+        }
+        smoothMap(this.lanes, lanes);
+        smoothMap(this.exportMarkets, exports);
+        smoothMap(this.importMarkets, imports);
+    }
+
+    // Fraction of base margin left after lane + export-market + import-market
+    // pressure. One route on a lane is the unpressured baseline.
+    factor(route) {
+        const lane = this.lanes.get(laneKey(route.from, route.to, route.good)) ?? 0;
+        const exporting = this.exportMarkets.get(exportMarketKey(route.from, route.good)) ?? 0;
+        const importing = this.importMarkets.get(importMarketKey(route.to, route.good)) ?? 0;
+        const loss = (pressure, perRoute) =>
+            Math.min(Math.max(0, pressure - 1) * perRoute, BALANCE.saturationMax);
+        const combined =
+            (1 - loss(lane, BALANCE.saturationPerLaneRoute)) *
+            (1 - loss(exporting, BALANCE.saturationPerMarketRoute)) *
+            (1 - loss(importing, BALANCE.saturationPerMarketRoute));
+        return Math.max(1 - BALANCE.saturationMax, combined);
+    }
+
+    margin(route) {
+        return Math.max(1, Math.floor((route?.profit ?? 0) * this.factor(route)));
+    }
+
+    // Cache the current margin on every route so earnings and the UI share it.
+    apply(routes) {
+        for (const route of routes) route.effectiveProfit = this.margin(route);
+    }
+
+    refresh() {
+        const routes = this.allRoutes();
+        this.update(routes);
+        this.apply(routes);
+    }
+
+    // Best currently effective margin for a good in one of a system's markets.
+    marketMargin(systemId, goodId, role) {
+        let best = null;
+        for (const route of this.allRoutes()) {
+            if (!route.active || route.good !== goodId) continue;
+            if (role === 'export' && route.from !== systemId) continue;
+            if (role === 'import' && route.to !== systemId) continue;
+            const margin = routeMargin(route);
+            if (best === null || margin > best) best = margin;
+        }
+        return best;
+    }
 }
