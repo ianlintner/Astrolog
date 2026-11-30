@@ -9,6 +9,7 @@ import { UIManager } from './modules/UIManager.js';
 import { AICompetitorManager } from './modules/AICompetitor.js';
 import { SaveManager } from './modules/SaveManager.js';
 import { Random, seedFromSearch } from './modules/Random.js';
+import { dailyUpkeep } from './modules/Economy.js';
 
 class Game {
     constructor() {
@@ -169,6 +170,9 @@ class Game {
 
         // Player maintains trade rights
         this.gameState.maintainTradeRights(this.routeManager);
+
+        // Every owned freighter costs upkeep each day, assigned or idle.
+        this.gameState.chargeRunningCost(dailyUpkeep(this.vehicleManager.getCount()));
 
         // Process player routes
         this.routeManager.processRoutes();
