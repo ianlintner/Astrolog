@@ -9,7 +9,10 @@ import { UIManager } from './modules/UIManager.js';
 import { AICompetitorManager } from './modules/AICompetitor.js';
 import { SaveManager } from './modules/SaveManager.js';
 import { Random, seedFromSearch } from './modules/Random.js';
+import { Charter, isBetterResult, resultFrom } from './modules/Charter.js';
 import { dailyUpkeep } from './modules/Economy.js';
+
+const BEST_RESULT_KEY = 'astrolog-best';
 
 class Game {
     constructor() {
@@ -30,6 +33,7 @@ class Game {
         if (savedGame?.rng?.state !== undefined) {
             this.random.setState(savedGame.rng.state);
         }
+        this.charter = Charter.restore(savedGame?.charter);
 
         // Initialize modules
         this.gameState = new GameState();
@@ -78,7 +82,8 @@ class Game {
             this.starSystemManager,
             this.vehicleManager,
             this.routeManager,
-            this.aiCompetitorManager
+            this.aiCompetitorManager,
+            this.charter
         );
 
         // Pass save/reset functions to UI manager
@@ -86,6 +91,10 @@ class Game {
             this.saveManager,
             () => this.saveGame(),
             () => this.resetGame()
+        );
+        this.uiManager.setCharterCallbacks(
+            () => this.newCharter(),
+            () => this.keepTrading()
         );
 
         // Initialize input handler
@@ -101,6 +110,11 @@ class Game {
 
         // Initial UI update
         this.uiManager.updateAll();
+
+        // An ended charter reopens on its result overlay (unless the player chose sandbox).
+        if (this.charter.hasEnded && !this.charter.continued) {
+            this.uiManager.showCharterOverlay(this.charter, this.readBestResult());
+        }
 
         // Start game loop
         this.lastTime = Date.now();
@@ -143,7 +157,8 @@ class Game {
             this.vehicleManager,
             this.routeManager,
             this.aiCompetitorManager,
-            this.random
+            this.random,
+            this.charter
         );
     }
 
@@ -166,6 +181,9 @@ class Game {
     }
 
     advanceDay() {
+        // The result overlay pauses both the player economy and the AI rivals.
+        if (this.uiManager?.isCharterOverlayOpen()) return;
+
         this.gameState.advanceDay();
 
         // Player maintains trade rights
@@ -190,6 +208,68 @@ class Game {
         });
 
         this.uiManager.updateStats();
+
+        const transition = this.charter.check(this.gameState);
+        if (transition) this.onCharterEnd();
+    }
+
+    onCharterEnd() {
+        const result = resultFrom(this.charter, this.gameState);
+        const best = this.readBestResult();
+        if (isBetterResult(result, best)) this.writeBestResult(result);
+        this.saveGame();
+        this.uiManager.showCharterOverlay(this.charter, this.readBestResult());
+    }
+
+    readBestResult() {
+        try {
+            const raw = localStorage.getItem(BEST_RESULT_KEY);
+            return raw ? JSON.parse(raw) : null;
+        } catch {
+            return null;
+        }
+    }
+
+    writeBestResult(result) {
+        try {
+            localStorage.setItem(BEST_RESULT_KEY, JSON.stringify(result));
+        } catch {
+            // Best result is a nicety; blocked storage must not break play.
+        }
+    }
+
+    // Win only: close the overlay and carry on sandbox play with the charter marked won.
+    keepTrading() {
+        if (!this.charter.isWon) return;
+        this.charter.continued = true;
+        this.uiManager.hideCharterOverlay();
+        this.saveGame();
+    }
+
+    // Fresh world, new random seed and no page reload: reuse the manager instances.
+    newCharter() {
+        this.saveManager.deleteSave();
+        this.random = new Random(crypto.getRandomValues(new Uint32Array(1))[0]);
+        this.starSystemManager.random = this.random;
+        this.aiCompetitorManager.random = this.random;
+
+        this.gameState.reset();
+        this.starSystemManager.starSystems = [];
+        this.starSystemManager.hyperLanes = [];
+        this.vehicleManager.vehicles = [];
+        this.routeManager.routes = [];
+        this.aiCompetitorManager.aiPlayers = [];
+        this.charter = new Charter();
+
+        this.uiManager.setCharter(this.charter);
+        this.uiManager.hideCharterOverlay();
+
+        this.startNewGame();
+        this.renderer.setSelectedSystem(null);
+        this.renderer.centerCamera(750, 750);
+        this.uiManager.setSelectedSystem(this.initialStartingSystem);
+        this.uiManager.updateAll();
+        this.saveGame();
     }
 
     gameLoop() {

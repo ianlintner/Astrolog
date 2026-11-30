@@ -158,7 +158,8 @@
             .loss {
                 color: #f00;
             }
-            #welcome-modal {
+            #welcome-modal,
+            #charter-overlay {
                 position: fixed;
                 top: 0;
                 left: 0;
@@ -208,6 +209,42 @@
                 width: 100%;
                 font-family: 'Courier New', monospace;
             }
+            #charter-overlay {
+                display: none;
+                z-index: 2500;
+            }
+            #charter-hud {
+                margin: 8px 0 12px 0;
+                padding: 8px;
+                background: #001100;
+                border: 1px solid #0f0;
+            }
+            #charter-progress-text {
+                color: #fff;
+                font-size: 12px;
+                white-space: nowrap;
+            }
+            .charter-bar {
+                height: 8px;
+                margin-top: 5px;
+                background: #001100;
+                border: 1px solid #0f0;
+                overflow: hidden;
+            }
+            #charter-bar-fill {
+                height: 100%;
+                width: 0%;
+                background: #0f0;
+                box-shadow: 0 0 8px #0f0;
+                transition: width 0.3s;
+            }
+            #charter-stats div {
+                margin: 4px 0;
+            }
+            #charter-rivals div {
+                margin: 4px 0;
+                color: #fff;
+            }
             .start-button:hover {
                 background: #006600;
                 box-shadow: 0 0 20px #0f0;
@@ -237,6 +274,11 @@
                 <p>
                     Build a galactic trade empire across 100 star systems! You've been given a
                     <span class="highlight">starter package</span> to begin your journey:
+                </p>
+                <p>
+                    <span class="highlight">Your charter:</span> reach
+                    <span id="charter-target-text">250,000</span> credits by Day
+                    <span id="charter-days-text">120</span> to win.
                 </p>
                 <ul>
                     <li><span class="highlight">2 Depots</span> in nearby connected systems</li>
@@ -295,6 +337,14 @@
             </div>
             <div id="ui-panel">
                 <h1>🚀 SPACE LOGISTICS TYCOON</h1>
+
+                <div id="charter-hud">
+                    <div class="stat clearfix">
+                        <span class="stat-label">Charter:</span>
+                        <span id="charter-progress-text">10 000 / 250 000 cr · Day 1 / 120</span>
+                    </div>
+                    <div class="charter-bar"><div id="charter-bar-fill"></div></div>
+                </div>
 
                 <div class="stat clearfix">
                     <span class="stat-label">Credits:</span>
@@ -404,6 +454,23 @@
                     style="background: #330000; border-color: #f00; color: #f88"
                 >
                     🗑️ New Game
+                </button>
+            </div>
+        </div>
+
+        <!-- Charter result overlay -->
+        <div id="charter-overlay">
+            <div class="modal-content">
+                <h2 id="charter-result-title">Charter complete</h2>
+                <p id="charter-result-reason"></p>
+                <h3>Final position</h3>
+                <div id="charter-stats"></div>
+                <h3>Rival standings</h3>
+                <div id="charter-rivals"></div>
+                <p id="charter-best" class="highlight"></p>
+                <button id="btn-charter-restart" class="start-button">🆕 New charter</button>
+                <button id="btn-charter-continue" class="start-button">
+                    ♾️ Keep trading (sandbox)
                 </button>
             </div>
         </div>

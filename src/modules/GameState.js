@@ -3,14 +3,6 @@ import { BALANCE } from './balance.js';
 
 export class GameState {
     constructor() {
-        this.credits = 10000;
-        this.day = 1;
-        this.negativeCreditDays = 0;
-        this.depots = {}; // systemId -> count
-        this.warehouses = {}; // systemId -> count
-        this.portSlots = {}; // systemId -> slots (start with 2)
-        this.tradeRights = []; // Exclusive trade rights owned by player
-
         this.goodsTypes = [
             { id: 'electronics', name: 'Electronics', basePrice: 100, color: '#00f' },
             { id: 'minerals', name: 'Minerals', basePrice: 50, color: '#888' },
@@ -19,6 +11,18 @@ export class GameState {
             { id: 'machinery', name: 'Machinery', basePrice: 200, color: '#f80' },
             { id: 'luxury', name: 'Luxury Goods', basePrice: 300, color: '#ff0' },
         ];
+        this.reset();
+    }
+
+    // Reuse the same instance when starting a new charter so managers keep their references.
+    reset() {
+        this.credits = 10000;
+        this.day = 1;
+        this.negativeCreditDays = 0;
+        this.depots = {}; // systemId -> count
+        this.warehouses = {}; // systemId -> count
+        this.portSlots = {}; // systemId -> slots (start with 2)
+        this.tradeRights = []; // Exclusive trade rights owned by player
     }
 
     initializeSystem(systemId) {
