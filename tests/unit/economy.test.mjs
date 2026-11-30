@@ -99,7 +99,7 @@ test('credits may go negative and bankruptcy needs consecutive negative days', (
     assert.equal(gameState.isBankrupt(), false);
 });
 
-test('save format v3 persists the negative-credit streak and trip length', async () => {
+test('save format v4 persists the negative-credit streak and trip length', async () => {
     const { SaveManager } = await import('../../src/modules/SaveManager.js');
     const store = new Map();
     const previous = globalThis.localStorage;
@@ -119,10 +119,10 @@ test('save format v3 persists the negative-credit streak and trip length', async
         const ai = new AICompetitorManager(gameState, starSystems, vehicles, routes, random);
         const manager = new SaveManager();
 
-        assert.equal(manager.version, 3);
+        assert.equal(manager.version, 4);
         assert.equal(manager.saveGame(gameState, starSystems, vehicles, routes, ai, random), true);
         const saved = manager.loadGame();
-        assert.equal(saved.version, 3);
+        assert.equal(saved.version, 4);
         assert.equal(saved.gameState.negativeCreditDays, 2);
 
         const restoredState = new GameState();

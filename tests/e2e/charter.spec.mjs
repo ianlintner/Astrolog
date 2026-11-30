@@ -1,0 +1,151 @@
+import { mkdirSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { expect, test } from '@playwright/test';
+
+const URL = '/astrolog/?seed=42&test=1';
+const screenshots = resolve(dirname(fileURLToPath(import.meta.url)), '../../docs/screenshots');
+mkdirSync(screenshots, { recursive: true });
+
+async function startGame(page) {
+    await page.clock.install();
+    await page.goto(URL);
+    await page.waitForFunction(
+        () => window.__astrolog?.starSystemManager?.starSystems?.length === 100
+    );
+    await page.locator('#welcome-modal .start-button').click();
+    await expect(page.locator('#welcome-modal')).toBeHidden();
+}
+
+function watchErrors(page) {
+    const errors = [];
+    page.on('console', (msg) => {
+        if (msg.type() === 'error') errors.push(msg.text());
+    });
+    page.on('pageerror', (error) => errors.push(error.message));
+    return errors;
+}
+
+// Read the target from the HUD so the fixture stays valid when AS-PLAY:5 retunes it.
+async function charterTarget(page) {
+    const text = await page.locator('#charter-progress-text').textContent();
+    return Number(text.split('/')[1].replace(/[^\d]/g, ''));
+}
+
+test('charter win: reaching the target shows the result overlay and captures 1280x720', async ({
+    page,
+}) => {
+    const errors = watchErrors(page);
+    await startGame(page);
+
+    await expect(page.locator('#charter-progress-text')).toContainText('10 000');
+    const target = await charterTarget(page);
+    await page.evaluate((value) => {
+        window.__astrolog.gameState.credits = value;
+    }, target + 1000);
+
+    await page.clock.runFor(5000); // one 5-second day
+    const overlay = page.locator('#charter-overlay');
+    await expect(overlay).toBeVisible();
+    await expect(overlay.locator('#charter-result-title')).toContainText('won');
+    await expect(overlay.locator('#charter-result-reason')).toContainText('credits on Day');
+    await expect(overlay.locator('#btn-charter-continue')).toBeVisible();
+    await expect(overlay.locator('#charter-best')).toContainText('Best result:');
+
+    await page.screenshot({ path: resolve(screenshots, 'charter-win-1280.png') });
+
+    const saved = await page.evaluate(() =>
+        JSON.parse(localStorage.getItem('space-logistics-tycoon-save'))
+    );
+    expect(saved.version).toBe(4);
+    expect(saved.charter.status).toBe('won');
+    expect(
+        await page.evaluate(() => JSON.parse(localStorage.getItem('astrolog-best')).credits)
+    ).toBeGreaterThanOrEqual(target);
+    expect(errors).toEqual([]);
+});
+
+test('charter loss: deadline overlay, New charter restarts in place, captures 1280x720', async ({
+    page,
+}) => {
+    const errors = watchErrors(page);
+    await startGame(page);
+
+    // Fresh game with no player routes. Jump near the deadline instead of idling
+    // for ten real minutes of virtual time; the day still ticks past 120 below.
+    await page.evaluate(() => {
+        const game = window.__astrolog;
+        game.routeManager.routes = [];
+        game.vehicleManager.vehicles.forEach((vehicle) => {
+            vehicle.assignedRoute = null;
+        });
+        game.gameState.day = 119;
+    });
+    await page.clock.runFor(2 * 5000);
+
+    const overlay = page.locator('#charter-overlay');
+    await expect(overlay).toBeVisible();
+    await expect(overlay.locator('#charter-result-title')).toContainText('lost');
+    await expect(overlay.locator('#charter-result-reason')).toContainText('deadline');
+    await expect(overlay.locator('#btn-charter-continue')).toBeHidden();
+    await expect(overlay.locator('#charter-stats')).toContainText('Final credits:');
+    await expect(overlay.locator('#charter-stats')).toContainText('Freighters:');
+    await expect(overlay.locator('#charter-rivals')).toContainText('StarCorp Industries');
+
+    await page.screenshot({ path: resolve(screenshots, 'charter-lose-1280.png') });
+
+    // Overlay pauses the world: the day must not move while it is open.
+    await page.clock.runFor(3 * 5000);
+    expect(await page.evaluate(() => window.__astrolog.gameState.day)).toBe(121);
+
+    // New charter must not depend on a page reload.
+    const before = await page.evaluate(() => {
+        window.__charterMarker = 'still-here';
+        return window.__astrolog.random.seed;
+    });
+    await overlay.locator('#btn-charter-restart').click();
+
+    await expect(overlay).toBeHidden();
+    await expect(page.locator('#day')).toHaveText('1');
+    await expect(page.locator('#credits')).toHaveText('10000');
+    const after = await page.evaluate(() => ({
+        marker: window.__charterMarker,
+        seed: window.__astrolog.random.seed,
+        status: window.__astrolog.charter.status,
+        routes: window.__astrolog.routeManager.routes.length,
+    }));
+    expect(after.marker).toBe('still-here');
+    expect(after.seed).not.toBe(before);
+    expect(after.status).toBe('running');
+    expect(after.routes).toBe(1);
+
+    await page.clock.runFor(5000);
+    await expect(page.locator('#day')).toHaveText('2');
+    expect(errors).toEqual([]);
+});
+
+test('keep trading continues the sandbox with a won charter', async ({ page }) => {
+    const errors = watchErrors(page);
+    await startGame(page);
+
+    const target = await charterTarget(page);
+    await page.evaluate((value) => {
+        window.__astrolog.gameState.credits = value;
+    }, target + 1000);
+    await page.clock.runFor(5000);
+
+    await expect(page.locator('#charter-overlay')).toBeVisible();
+    await page.locator('#btn-charter-continue').click();
+    await expect(page.locator('#charter-overlay')).toBeHidden();
+    expect(await page.evaluate(() => window.__astrolog.charter.status)).toBe('won');
+    expect(await page.evaluate(() => window.__astrolog.charter.continued)).toBe(true);
+
+    await page.clock.runFor(5000);
+    const after = await page.evaluate(() => ({
+        day: window.__astrolog.gameState.day,
+        saved: JSON.parse(localStorage.getItem('space-logistics-tycoon-save')).charter,
+    }));
+    expect(after.day).toBe(3);
+    expect(after.saved.continued).toBe(true);
+    expect(errors).toEqual([]);
+});

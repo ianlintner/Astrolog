@@ -3,12 +3,21 @@ import { BALANCE } from './balance.js';
 import { netPerTrip, tripDays } from './Economy.js';
 
 export class UIManager {
-    constructor(gameState, starSystemManager, vehicleManager, routeManager, aiCompetitorManager) {
+    constructor(
+        gameState,
+        starSystemManager,
+        vehicleManager,
+        routeManager,
+        aiCompetitorManager,
+        charter
+    ) {
         this.gameState = gameState;
         this.starSystemManager = starSystemManager;
         this.vehicleManager = vehicleManager;
         this.routeManager = routeManager;
         this.aiCompetitorManager = aiCompetitorManager;
+        this.charter = charter;
+        this.overlayOpen = false;
 
         this.selectedSystem = null;
         this.tooltip = document.getElementById('tooltip');
@@ -16,8 +25,44 @@ export class UIManager {
         this.saveManager = null;
         this.saveCallback = null;
         this.resetCallback = null;
+        this.newCharterCallback = null;
+        this.keepTradingCallback = null;
 
         this.setupButtonListeners();
+        this.setupCharterListeners();
+        this.setupCharterGoalText();
+    }
+
+    setCharter(charter) {
+        this.charter = charter;
+    }
+
+    setCharterCallbacks(newCharterCallback, keepTradingCallback) {
+        this.newCharterCallback = newCharterCallback;
+        this.keepTradingCallback = keepTradingCallback;
+    }
+
+    setupCharterListeners() {
+        document
+            .getElementById('btn-charter-restart')
+            .addEventListener('click', () => this.newCharterCallback?.());
+        document
+            .getElementById('btn-charter-continue')
+            .addEventListener('click', () => this.keepTradingCallback?.());
+    }
+
+    // Keep the welcome copy in sync with the tunable charter constants.
+    setupCharterGoalText() {
+        const target = document.getElementById('charter-target-text');
+        const days = document.getElementById('charter-days-text');
+        if (target) target.textContent = this.formatNumber(BALANCE.charterTarget);
+        if (days) days.textContent = BALANCE.charterDays;
+    }
+
+    formatNumber(value) {
+        return Math.floor(value)
+            .toString()
+            .replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
     }
 
     setSaveManager(saveManager, saveCallback, resetCallback) {
@@ -190,6 +235,78 @@ export class UIManager {
 
         this.updateExclusiveRouteSelector();
         this.updateAICompetitors();
+        this.updateCharter();
+    }
+
+    updateCharter() {
+        const text = document.getElementById('charter-progress-text');
+        const fill = document.getElementById('charter-bar-fill');
+        if (!text || !fill) return;
+
+        text.textContent = `${this.formatNumber(Math.max(0, this.gameState.credits))} / ${this.formatNumber(
+            BALANCE.charterTarget
+        )} cr · Day ${this.gameState.day} / ${BALANCE.charterDays}`;
+        const percent = Math.max(
+            0,
+            Math.min(100, (this.gameState.credits / BALANCE.charterTarget) * 100)
+        );
+        fill.style.width = `${percent}%`;
+        fill.style.background = this.charter?.isLost ? '#f00' : '#0f0';
+    }
+
+    isCharterOverlayOpen() {
+        return this.overlayOpen;
+    }
+
+    showCharterOverlay(charter, best) {
+        const overlay = document.getElementById('charter-overlay');
+        if (!overlay) return;
+
+        const won = charter.isWon;
+        document.getElementById('charter-result-title').textContent = won
+            ? '🏆 Charter complete — you won!'
+            : '☠️ Charter failed — you lost';
+        document.getElementById('charter-result-reason').textContent = won
+            ? `You reached ${this.formatNumber(BALANCE.charterTarget)} credits on Day ${this.gameState.day}.`
+            : charter.reason === 'bankrupt'
+              ? 'Your company went bankrupt (three consecutive days in the red).'
+              : `The deadline was Day ${BALANCE.charterDays}; the target was not reached.`;
+
+        const stats = document.getElementById('charter-stats');
+        stats.innerHTML = `
+            <div><span class="stat-label">Final credits:</span> <span class="stat-value">${this.formatNumber(
+                this.gameState.credits
+            )} cr</span></div>
+            <div><span class="stat-label">Day:</span> <span class="stat-value">${this.gameState.day}</span></div>
+            <div><span class="stat-label">Active routes:</span> <span class="stat-value">${
+                this.routeManager.getActiveRoutes().length
+            }</span></div>
+            <div><span class="stat-label">Freighters:</span> <span class="stat-value">${this.vehicleManager.getCount()}</span></div>`;
+
+        const rivals = document.getElementById('charter-rivals');
+        const players = this.aiCompetitorManager?.getAllAIPlayers() ?? [];
+        rivals.innerHTML = players.length
+            ? players
+                  .map(
+                      (player) =>
+                          `<div>${player.name}: ${this.formatNumber(player.credits)} cr</div>`
+                  )
+                  .join('')
+            : '<div>No rivals</div>';
+
+        document.getElementById('charter-best').textContent = best
+            ? `Best result: ${this.formatNumber(best.credits)} cr on Day ${best.day}`
+            : `Best result: ${this.formatNumber(this.gameState.credits)} cr on Day ${this.gameState.day}`;
+        document.getElementById('btn-charter-continue').style.display = won ? 'block' : 'none';
+
+        overlay.style.display = 'flex';
+        this.overlayOpen = true;
+    }
+
+    hideCharterOverlay() {
+        const overlay = document.getElementById('charter-overlay');
+        if (overlay) overlay.style.display = 'none';
+        this.overlayOpen = false;
     }
 
     updateSelectedSystemUI() {

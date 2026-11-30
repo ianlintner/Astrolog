@@ -4,8 +4,8 @@ import { tripDays } from './Economy.js';
 export class SaveManager {
     constructor() {
         this.storageKey = 'space-logistics-tycoon-save';
-        // v3 adds running-cost economy state (negative-credit streak and trip length).
-        this.version = 3;
+        // v4 adds charter state (win/lose and the "keep trading" choice).
+        this.version = 4;
     }
 
     /**
@@ -24,6 +24,7 @@ export class SaveManager {
      * @param {Object} routeManager - RouteManager instance
      * @param {Object} aiCompetitorManager - AICompetitorManager instance
      * @param {Object} random - Seeded Random instance used for world/AI decisions
+     * @param {Object} charter - Charter instance (win/lose state)
      * @returns {boolean} - Whether save was successful
      */
     saveGame(
@@ -32,13 +33,15 @@ export class SaveManager {
         vehicleManager,
         routeManager,
         aiCompetitorManager,
-        random
+        random,
+        charter
     ) {
         try {
             const saveData = {
                 version: this.version,
                 timestamp: Date.now(),
                 rng: random ? { seed: random.seed, state: random.getState() } : null,
+                charter: charter ? charter.serialize() : null,
                 gameState: this.serializeGameState(gameState),
                 starSystems: this.serializeStarSystems(starSystemManager),
                 vehicles: this.serializeVehicles(vehicleManager),

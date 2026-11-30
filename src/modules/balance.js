@@ -8,6 +8,11 @@ export const BALANCE = Object.freeze({
     tradeRightsMaintenancePerDay: 100,
     bankruptDays: 3,
 
+    // Charter: reach charterTarget credits by charterDays (5 s/day => 120 days ~ 10 min).
+    // Provisional target; tuned by the AS-PLAY balance pass.
+    charterTarget: 250000,
+    charterDays: 120,
+
     // purchase prices
     depotCost: 500,
     warehouseCost: 1000,
