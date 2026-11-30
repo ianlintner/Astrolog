@@ -1,8 +1,11 @@
 // GameState.js - Manages core game state and economy
+import { BALANCE } from './balance.js';
+
 export class GameState {
     constructor() {
         this.credits = 10000;
         this.day = 1;
+        this.negativeCreditDays = 0;
         this.depots = {}; // systemId -> count
         this.warehouses = {}; // systemId -> count
         this.portSlots = {}; // systemId -> slots (start with 2)
@@ -40,8 +43,22 @@ export class GameState {
         this.credits += amount;
     }
 
+    // Running costs may overdraw into negative credits; purchases must use spend().
+    chargeRunningCost(amount) {
+        this.credits -= amount;
+    }
+
+    isBankrupt() {
+        return this.negativeCreditDays >= BALANCE.bankruptDays;
+    }
+
     advanceDay() {
         this.day++;
+        if (this.credits < 0) {
+            this.negativeCreditDays++;
+        } else {
+            this.negativeCreditDays = 0;
+        }
     }
 
     getDepotCount(systemId) {
@@ -94,17 +111,18 @@ export class GameState {
     }
 
     getTradeRightsMaintenance() {
-        return this.tradeRights.length * 100; // 100cr per trade right per day
+        return this.tradeRights.length * BALANCE.tradeRightsMaintenancePerDay;
     }
 
     maintainTradeRights(routeManager) {
         const cost = this.getTradeRightsMaintenance();
+        const perRight = BALANCE.tradeRightsMaintenancePerDay;
         if (this.credits >= cost) {
             this.credits -= cost;
             return true;
         }
         // Can't afford - lose some rights (oldest first)
-        const rightsToLose = Math.ceil((cost - this.credits) / 100);
+        const rightsToLose = Math.ceil((cost - this.credits) / perRight);
         const lostRights = this.tradeRights.splice(0, rightsToLose);
 
         // Update routes that lost their exclusive status

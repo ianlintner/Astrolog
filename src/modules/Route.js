@@ -1,4 +1,7 @@
 // Route.js - Trade route management
+import { BALANCE } from './balance.js';
+import { deliveryProfit, fuelCost, netDailyIncome, tripDays, tripProgress } from './Economy.js';
+
 export class RouteManager {
     constructor(gameState, starSystemManager, vehicleManager) {
         this.gameState = gameState;
@@ -51,6 +54,7 @@ export class RouteManager {
             buyPrice: exportGood.price,
             sellPrice: importGood.price,
             profit: profit,
+            tripDays: tripDays(path),
             active: true,
             hasExclusiveRights: false,
         };
@@ -67,22 +71,23 @@ export class RouteManager {
         this.routes.forEach((route) => {
             if (route.active) {
                 const vehicle = this.vehicleManager.getVehicle(route.vehicleId);
+                if (!vehicle) return;
+
                 const completed = this.vehicleManager.updateVehiclePosition(
                     route.vehicleId,
-                    vehicle.speed * 0.2
+                    tripProgress(route.path, vehicle.speed)
                 );
 
                 if (completed) {
-                    const cargo = vehicle.capacity;
-                    const tripProfit = route.profit * cargo;
-
                     const fromWarehouse = this.gameState.getWarehouseCount(route.from);
                     const toWarehouse = this.gameState.getWarehouseCount(route.to);
                     const warehouseBonus = (fromWarehouse + toWarehouse) * 0.1;
 
-                    const totalProfit = Math.floor(tripProfit * (1 + warehouseBonus));
-                    this.gameState.earn(totalProfit);
-                    totalEarned += totalProfit;
+                    const earned = deliveryProfit(route, vehicle, warehouseBonus);
+                    this.gameState.earn(earned);
+                    // Fuel is a per-trip running cost and may overdraw credits.
+                    this.gameState.chargeRunningCost(fuelCost(route.path));
+                    totalEarned += earned;
                 }
             }
         });
@@ -94,17 +99,13 @@ export class RouteManager {
         return this.routes.filter((r) => r.active);
     }
 
+    // Net expected credits per day: gross - fuel - upkeep - maintenance.
     calculateDailyIncome() {
-        let dailyIncome = 0;
-        this.routes.forEach((route) => {
-            if (route.active) {
-                const vehicle = this.vehicleManager.getVehicle(route.vehicleId);
-                const tripsPerDay = vehicle.speed * 0.2;
-                const profitPerTrip = route.profit * vehicle.capacity;
-                dailyIncome += profitPerTrip * tripsPerDay;
-            }
-        });
-        return Math.floor(dailyIncome);
+        return netDailyIncome(
+            this.routes,
+            this.vehicleManager.vehicles,
+            this.gameState.tradeRights.length
+        );
     }
 
     // Purchase exclusive trade rights for a route
@@ -118,7 +119,8 @@ export class RouteManager {
             return { success: false, error: 'Route already has exclusive rights' };
         }
 
-        const cost = 5000; // Base cost for exclusive rights
+        // Tunable purchase costs live in balance.js.
+        const cost = BALANCE.exclusiveRightsCost;
         if (!this.gameState.spend(cost)) {
             return { success: false, error: 'Not enough credits' };
         }

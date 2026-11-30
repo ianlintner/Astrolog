@@ -1,4 +1,7 @@
 // UIManager.js - UI panel management
+import { BALANCE } from './balance.js';
+import { netPerTrip, tripDays } from './Economy.js';
+
 export class UIManager {
     constructor(gameState, starSystemManager, vehicleManager, routeManager, aiCompetitorManager) {
         this.gameState = gameState;
@@ -87,7 +90,7 @@ export class UIManager {
             alert('Please select a star system first');
             return;
         }
-        if (!this.gameState.spend(500)) {
+        if (!this.gameState.spend(BALANCE.depotCost)) {
             alert('Not enough credits!');
             return;
         }
@@ -101,7 +104,7 @@ export class UIManager {
             alert('Please select a star system first');
             return;
         }
-        if (!this.gameState.spend(1000)) {
+        if (!this.gameState.spend(BALANCE.warehouseCost)) {
             alert('Not enough credits!');
             return;
         }
@@ -111,7 +114,7 @@ export class UIManager {
     }
 
     buyVehicle() {
-        if (!this.gameState.spend(2000)) {
+        if (!this.gameState.spend(BALANCE.vehicleCost)) {
             alert('Not enough credits!');
             return;
         }
@@ -274,7 +277,9 @@ export class UIManager {
             const toSystem = this.starSystemManager.getSystem(route.to);
             const good = this.gameState.getGoodByName(route.good);
             const vehicle = this.vehicleManager.getVehicle(route.vehicleId);
-            const profitClass = route.profit > 0 ? 'profit' : 'loss';
+            const tripLength = tripDays(route.path);
+            const net = netPerTrip(route, vehicle);
+            const profitClass = net > 0 ? 'profit' : 'loss';
             const exclusiveBadge = route.hasExclusiveRights
                 ? '<span style="color: #ff0;">🔒 Exclusive</span><br>'
                 : '';
@@ -285,6 +290,8 @@ export class UIManager {
                     ${fromSystem.name} → ${toSystem.name}<br>
                     ${good.name}<br>
                     ${exclusiveBadge}
+                    Trip: ${tripLength} day${tripLength === 1 ? '' : 's'}<br>
+                    <span class="${profitClass}">Net/trip: ${net}cr</span> (after fuel)<br>
                     <span class="${profitClass}">Profit: ${route.profit}cr/unit</span>
                 </div>
             `;

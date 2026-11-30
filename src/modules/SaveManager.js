@@ -1,8 +1,11 @@
 // SaveManager.js - Handles saving and loading game state to/from localStorage
+import { tripDays } from './Economy.js';
+
 export class SaveManager {
     constructor() {
         this.storageKey = 'space-logistics-tycoon-save';
-        this.version = 2; // Version for save format compatibility (v2 adds the RNG seed)
+        // v3 adds running-cost economy state (negative-credit streak and trip length).
+        this.version = 3;
     }
 
     /**
@@ -64,8 +67,8 @@ export class SaveManager {
 
             const parsed = JSON.parse(savedData);
 
-            // Check version compatibility
-            if (parsed.version !== this.version) {
+            // v2 saves are migrated on restore: new economy fields get safe defaults.
+            if (parsed.version < 2 || parsed.version > this.version) {
                 console.warn('Save file version mismatch, starting new game');
                 return null;
             }
@@ -97,6 +100,7 @@ export class SaveManager {
         return {
             credits: gameState.credits,
             day: gameState.day,
+            negativeCreditDays: gameState.negativeCreditDays,
             depots: { ...gameState.depots },
             warehouses: { ...gameState.warehouses },
             portSlots: { ...gameState.portSlots },
@@ -145,6 +149,7 @@ export class SaveManager {
             buyPrice: r.buyPrice,
             sellPrice: r.sellPrice,
             profit: r.profit,
+            tripDays: r.tripDays ?? tripDays(r.path),
             active: r.active,
             hasExclusiveRights: r.hasExclusiveRights,
         }));
@@ -177,6 +182,7 @@ export class SaveManager {
                 buyPrice: r.buyPrice,
                 sellPrice: r.sellPrice,
                 profit: r.profit,
+                tripDays: r.tripDays ?? tripDays(r.path),
                 active: r.active,
                 hasExclusiveRights: r.hasExclusiveRights,
             })),
@@ -194,6 +200,7 @@ export class SaveManager {
     restoreGameState(gameState, savedGameState) {
         gameState.credits = savedGameState.credits;
         gameState.day = savedGameState.day;
+        gameState.negativeCreditDays = savedGameState.negativeCreditDays ?? 0;
         gameState.depots = { ...savedGameState.depots };
         gameState.warehouses = { ...savedGameState.warehouses };
         gameState.portSlots = { ...savedGameState.portSlots };
@@ -254,6 +261,7 @@ export class SaveManager {
             buyPrice: r.buyPrice,
             sellPrice: r.sellPrice,
             profit: r.profit,
+            tripDays: r.tripDays ?? tripDays(r.path),
             active: r.active,
             hasExclusiveRights: r.hasExclusiveRights,
         }));
@@ -291,6 +299,7 @@ export class SaveManager {
                 buyPrice: r.buyPrice,
                 sellPrice: r.sellPrice,
                 profit: r.profit,
+                tripDays: r.tripDays ?? tripDays(r.path),
                 active: r.active,
                 hasExclusiveRights: r.hasExclusiveRights,
             })),
