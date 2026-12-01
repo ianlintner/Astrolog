@@ -26,6 +26,10 @@ export class Renderer {
 
         this.selectedSystem = null;
         this.plan = null;
+
+        // Delivery floaters: small canvas-drawn "+N cr" labels. No DOM per floater.
+        this.floaters = [];
+        this.totalDeliveryFloaters = 0;
     }
 
     setSelectedSystem(system) {
@@ -95,7 +99,41 @@ export class Renderer {
 
         ctx.restore();
 
+        this.renderDeliveryFloaters(ctx);
         this.renderInstructions(ctx);
+    }
+
+    // Queue a floater from a RouteManager delivery event. Coordinates are
+    // captured at queue time; the label is drawn in screen space in render().
+    queueDeliveryFloater(event) {
+        if (!event || !Number.isFinite(event.earned)) return;
+        const system = this.starSystemManager.starSystems[event.to];
+        if (!system) return;
+        this.floaters.push({
+            x: system.x,
+            y: system.y,
+            amount: event.earned,
+            born: Date.now(),
+        });
+        this.totalDeliveryFloaters += 1;
+        if (this.floaters.length > 24) this.floaters.shift();
+    }
+
+    renderDeliveryFloaters(ctx) {
+        const lifetime = 1000;
+        const now = Date.now();
+        this.floaters = this.floaters.filter((floater) => now - floater.born < lifetime);
+        for (const floater of this.floaters) {
+            const age = Math.max(0, Math.min(1, (now - floater.born) / lifetime));
+            const point = this.worldToScreen(floater.x, floater.y);
+            ctx.save();
+            ctx.globalAlpha = 1 - age;
+            ctx.fillStyle = '#0f0';
+            ctx.font = 'bold 13px Courier New';
+            ctx.textAlign = 'center';
+            ctx.fillText(`+${Math.floor(floater.amount)} cr`, point.x, point.y - 14 - age * 28);
+            ctx.restore();
+        }
     }
 
     renderHyperLanes(ctx) {

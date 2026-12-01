@@ -1,11 +1,26 @@
 // SaveManager.js - Handles saving and loading game state to/from localStorage
 import { tripDays } from './Economy.js';
+import { completedOnboardingState } from './Onboarding.js';
+
+export const SAVE_VERSION = 5;
+
+// Pure v4 -> v5 migration: existing players have already seen the game, so the
+// checklist is complete and stays hidden. v1 and future versions are rejected.
+export function migrateSaveData(parsed, currentVersion = SAVE_VERSION) {
+    if (!parsed || typeof parsed.version !== 'number') return null;
+    if (parsed.version < 2 || parsed.version > currentVersion) return null;
+    if (parsed.version < 5) {
+        parsed.onboarding = completedOnboardingState();
+        parsed.version = SAVE_VERSION;
+    }
+    return parsed;
+}
 
 export class SaveManager {
     constructor() {
         this.storageKey = 'space-logistics-tycoon-save';
-        // v4 adds charter state (win/lose and the "keep trading" choice).
-        this.version = 4;
+        // v5 persists the first-run checklist; migrated v4 saves start complete.
+        this.version = SAVE_VERSION;
     }
 
     /**
@@ -25,6 +40,7 @@ export class SaveManager {
      * @param {Object} aiCompetitorManager - AICompetitorManager instance
      * @param {Object} random - Seeded Random instance used for world/AI decisions
      * @param {Object} charter - Charter instance (win/lose state)
+     * @param {Object} onboarding - Onboarding instance (first-run checklist)
      * @returns {boolean} - Whether save was successful
      */
     saveGame(
@@ -34,7 +50,8 @@ export class SaveManager {
         routeManager,
         aiCompetitorManager,
         random,
-        charter
+        charter,
+        onboarding = null
     ) {
         try {
             const saveData = {
@@ -42,6 +59,7 @@ export class SaveManager {
                 timestamp: Date.now(),
                 rng: random ? { seed: random.seed, state: random.getState() } : null,
                 charter: charter ? charter.serialize() : null,
+                onboarding: onboarding ? onboarding.serialize() : null,
                 gameState: this.serializeGameState(gameState),
                 starSystems: this.serializeStarSystems(starSystemManager),
                 vehicles: this.serializeVehicles(vehicleManager),
@@ -70,13 +88,13 @@ export class SaveManager {
 
             const parsed = JSON.parse(savedData);
 
-            // v2 saves are migrated on restore: new economy fields get safe defaults.
-            if (parsed.version < 2 || parsed.version > this.version) {
+            const migrated = migrateSaveData(parsed, this.version);
+            if (!migrated) {
                 console.warn('Save file version mismatch, starting new game');
                 return null;
             }
 
-            return parsed;
+            return migrated;
         } catch (error) {
             console.error('Failed to load game:', error);
             return null;

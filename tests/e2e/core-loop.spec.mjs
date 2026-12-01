@@ -102,7 +102,9 @@ test('core loop: seed, build a route, advance time, save and reset', async ({ pa
     expect(
         await page.evaluate((id) => window.__astrolog.gameState.getDepotCount(id), plan.systemId)
     ).toBe(1);
-    await expect(page.locator('.toast-success')).toContainText('Depot purchased');
+    await expect(
+        page.locator('.toast-success').filter({ hasText: 'Depot purchased' })
+    ).toContainText('Depot purchased');
     await page.screenshot({ path: resolve(screenshots, 'ux-toast-1280.png') });
 
     const spareVehicleId = await page.evaluate(
@@ -185,7 +187,7 @@ test('core loop: seed, build a route, advance time, save and reset', async ({ pa
     const persisted = await page.evaluate(() =>
         JSON.parse(localStorage.getItem('space-logistics-tycoon-save'))
     );
-    expect(persisted?.version).toBe(4);
+    expect(persisted?.version).toBe(5);
     expect(persisted?.gameState?.day).toBe(after.day);
     expect(persisted?.gameState?.credits).toBe(after.credits);
 
@@ -196,11 +198,9 @@ test('core loop: seed, build a route, advance time, save and reset', async ({ pa
     );
     expect(await readStats()).toEqual(saved);
 
-    // Reload restores the welcome overlay too; dismiss it before using the panel.
+    // A saved game must never reopen the welcome overlay.
     const welcomeAfterReload = page.locator('#welcome-modal');
-    if (await welcomeAfterReload.isVisible()) {
-        await welcomeAfterReload.locator('.start-button').click();
-    }
+    await expect(welcomeAfterReload).toBeHidden();
 
     await page.locator('#btn-reset-game').click();
     await expect(page.locator('#confirm-modal')).toBeVisible();

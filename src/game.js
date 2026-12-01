@@ -13,6 +13,9 @@ import { AICompetitorManager } from './modules/AICompetitor.js';
 import { SaveManager } from './modules/SaveManager.js';
 import { Random, seedFromSearch } from './modules/Random.js';
 import { Charter, isBetterResult, resultFrom } from './modules/Charter.js';
+import { Onboarding } from './modules/Onboarding.js';
+import { OnboardingPanel } from './modules/OnboardingPanel.js';
+import { WelcomeModal, readOnboarded, clearOnboarded } from './modules/Welcome.js';
 import { MarketPressure } from './modules/Economy.js';
 import { advanceWorldDay, startNewWorld } from './modules/World.js';
 
@@ -73,6 +76,12 @@ class Game {
         } else {
             this.startNewGame();
         }
+        // Checklist state is captured after the starter world exists, so the
+        // depot/freighter baselines come from the real starting package.
+        this.onboarding = new Onboarding(savedGame?.onboarding, {
+            starterDepots: this.starterDepots,
+            starterVehicles: this.starterVehicles,
+        });
         this.marketPressure.refresh();
 
         // Initialize renderer
@@ -112,6 +121,15 @@ class Game {
             () => this.keepTrading()
         );
 
+        this.onboardingPanel = new OnboardingPanel({
+            onDismiss: () => {
+                this.onboarding.dismiss();
+                this.uiManager.refreshOnboardingPanel();
+                this.saveGame();
+            },
+        });
+        this.uiManager.setOnboarding(this.onboarding, this.onboardingPanel);
+
         // Shared DOM-free context for the planner, best trades and hover tooltip.
         this.plannerCtx = {
             starSystemManager: this.starSystemManager,
@@ -126,6 +144,7 @@ class Game {
             renderer: this.renderer,
             getSelected: () => this.uiManager.selectedSystem,
             onChange: () => this.uiManager.updateAll(),
+            onRouteCreated: (routeId) => this.uiManager.notifyOnboarding('route', { routeId }),
         });
         this.uiManager.setPlanner(this.routePlanner);
 
@@ -157,6 +176,11 @@ class Game {
         // Initial UI update
         this.uiManager.updateAll();
 
+        // The modal opens on a brand-new first run; a saved game never reopens it,
+        // and #help-button still opens it on demand.
+        this.welcome = new WelcomeModal();
+        if (!savedGame && !readOnboarded()) this.welcome.show();
+
         // An ended charter reopens on its result overlay (unless the player chose sandbox).
         if (this.charter.hasEnded && !this.charter.continued) {
             this.uiManager.showCharterOverlay(this.charter, this.readBestResult());
@@ -176,6 +200,8 @@ class Game {
     startNewGame() {
         // Rivals, galaxy and starter package: shared with the headless balance sim.
         this.initialStartingSystem = startNewWorld(this);
+        this.starterDepots = this.gameState.getTotalDepots();
+        this.starterVehicles = this.vehicleManager.getCount();
     }
 
     loadSavedGame(savedGame) {
@@ -185,6 +211,9 @@ class Game {
         this.saveManager.restoreVehicles(this.vehicleManager, savedGame.vehicles);
         this.saveManager.restoreRoutes(this.routeManager, savedGame.routes);
         this.saveManager.restoreAIPlayers(this.aiCompetitorManager, savedGame.aiPlayers);
+        this.starterDepots = savedGame.onboarding?.starterDepots ?? this.gameState.getTotalDepots();
+        this.starterVehicles =
+            savedGame.onboarding?.starterVehicles ?? this.vehicleManager.getCount();
     }
 
     saveGame() {
@@ -195,13 +224,15 @@ class Game {
             this.routeManager,
             this.aiCompetitorManager,
             this.random,
-            this.charter
+            this.charter,
+            this.onboarding
         );
     }
 
     resetGame() {
-        // Delete saved game
+        // Delete saved game and the onboarding flag: the next load is a first run.
         this.saveManager.deleteSave();
+        clearOnboarded();
         // Reload the page to start fresh
         window.location.reload();
     }
@@ -231,6 +262,17 @@ class Game {
         if (this.uiManager?.isCharterOverlayOpen()) return;
 
         advanceWorldDay(this);
+
+        // Per-delivery events are observational only: economy numbers above stay
+        // exactly as they were in the headless sim.
+        const deliveries = this.routeManager.lastDeliveries ?? [];
+        if (deliveries.length) {
+            for (const delivery of deliveries) {
+                this.renderer.queueDeliveryFloater(delivery);
+                this.uiManager.notifyOnboarding('delivery', { routeId: delivery.routeId });
+            }
+            this.uiManager.pulseCredits();
+        }
 
         this.uiManager.updateStats();
         this.uiManager.updateRouteList();
@@ -293,10 +335,15 @@ class Game {
         this.uiManager.hideCharterOverlay();
 
         this.startNewGame();
+        this.onboarding.reset({
+            starterDepots: this.starterDepots,
+            starterVehicles: this.starterVehicles,
+        });
         this.renderer.setSelectedSystem(null);
         this.renderer.centerCamera(750, 750);
         this.uiManager.setSelectedSystem(this.initialStartingSystem);
         this.uiManager.updateAll();
+        this.welcome.show();
         this.saveGame();
     }
 

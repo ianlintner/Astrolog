@@ -17,11 +17,12 @@ const escapeHtml = (text) =>
 export class RoutePlannerPanel {
     // ctx = Planner context ({ starSystemManager, gameState, vehicleManager, routeManager,
     // marketPressure }); getSelected() returns the selected system; onChange() refreshes the UI.
-    constructor({ ctx, renderer, getSelected, onChange }) {
+    constructor({ ctx, renderer, getSelected, onChange, onRouteCreated }) {
         this.ctx = ctx;
         this.renderer = renderer;
         this.getSelected = getSelected;
         this.onChange = onChange ?? (() => {});
+        this.onRouteCreated = onRouteCreated ?? (() => {});
 
         this.state = 'idle';
         this.fromId = null;
@@ -145,6 +146,7 @@ export class RoutePlannerPanel {
             `Route created: ${preview.fromName} → ${preview.toName} (${option.goodName})`,
             'success'
         );
+        this.onRouteCreated(result.route.id);
         this.cancel();
         this.onChange();
     }
