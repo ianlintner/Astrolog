@@ -1,11 +1,17 @@
+import { mkdirSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
 
 const URL = '/astrolog/?seed=42&test=1';
+const screenshots = resolve(dirname(fileURLToPath(import.meta.url)), '../../docs/screenshots');
+mkdirSync(screenshots, { recursive: true });
 
 test('core loop: seed, build a route, advance time, save and reset', async ({ page }) => {
     const consoleErrors = [];
     const pageErrors = [];
     const failedRequests = [];
+    const dialogs = [];
 
     page.on('console', (msg) => {
         if (msg.type() === 'error') consoleErrors.push(msg.text());
@@ -17,7 +23,12 @@ test('core loop: seed, build a route, advance time, save and reset', async ({ pa
     page.on('response', (response) => {
         if (response.status() >= 400) failedRequests.push(`${response.status()} ${response.url()}`);
     });
-    page.on('dialog', (dialog) => dialog.accept());
+    // Any native dialog is a regression: record and dismiss it so the test can
+    // still finish while the final assertion reports what fired.
+    page.on('dialog', (dialog) => {
+        dialogs.push(`${dialog.type()}: ${dialog.message()}`);
+        dialog.dismiss();
+    });
 
     await page.clock.install();
     await page.goto(URL);
@@ -85,6 +96,8 @@ test('core loop: seed, build a route, advance time, save and reset', async ({ pa
     expect(
         await page.evaluate((id) => window.__astrolog.gameState.getDepotCount(id), plan.systemId)
     ).toBe(1);
+    await expect(page.locator('.toast-success')).toContainText('Depot purchased');
+    await page.screenshot({ path: resolve(screenshots, 'ux-toast-1280.png') });
 
     const spareVehicleId = await page.evaluate(
         () => window.__astrolog.vehicleManager.getAvailableVehicles()[0].id
@@ -95,6 +108,9 @@ test('core loop: seed, build a route, advance time, save and reset', async ({ pa
     await page.locator('#route-vehicle').selectOption(String(spareVehicleId));
     await page.locator('#btn-create-route').click();
     await expect(page.locator('#route-count')).toHaveText('2');
+    await expect(
+        page.locator('.toast-success').filter({ hasText: /Route created:/ })
+    ).toBeVisible();
 
     const readStats = () =>
         page.evaluate(() => ({
@@ -115,6 +131,16 @@ test('core loop: seed, build a route, advance time, save and reset', async ({ pa
         spareVehicleId
     );
     await page.locator(`[data-close-route="${routeId}"]`).click();
+    await expect(page.locator('#confirm-modal')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#confirm-modal')).toBeHidden();
+    await expect(page.locator('#route-count')).toHaveText('2');
+
+    await page.locator(`[data-close-route="${routeId}"]`).click();
+    await expect(page.locator('#confirm-modal')).toBeVisible();
+    await page.screenshot({ path: resolve(screenshots, 'ux-confirm-1280.png') });
+    await page.locator('#confirm-ok').click();
+    await expect(page.locator('#confirm-modal')).toBeHidden();
     await expect(page.locator('#route-count')).toHaveText('1');
     await expect(page.locator('#vehicle-list')).toContainText('Status: Idle');
     expect(
@@ -156,6 +182,14 @@ test('core loop: seed, build a route, advance time, save and reset', async ({ pa
     }
 
     await page.locator('#btn-reset-game').click();
+    await expect(page.locator('#confirm-modal')).toBeVisible();
+    await page.locator('#confirm-cancel').click();
+    await expect(page.locator('#confirm-modal')).toBeHidden();
+    expect(await page.evaluate(() => window.__astrolog.gameState.day)).toBe(after.day);
+
+    await page.locator('#btn-reset-game').click();
+    await expect(page.locator('#confirm-modal')).toBeVisible();
+    await page.locator('#confirm-ok').click();
     await page.waitForFunction(() => window.__astrolog?.gameState?.day === 1);
     await expect(page.locator('#day')).toHaveText('1');
 
@@ -166,4 +200,5 @@ test('core loop: seed, build a route, advance time, save and reset', async ({ pa
     expect(consoleErrors, `console errors: ${consoleErrors.join('; ')}`).toEqual([]);
     expect(pageErrors, `page errors: ${pageErrors.join('; ')}`).toEqual([]);
     expect(failedRequests, `failed requests: ${failedRequests.join('; ')}`).toEqual([]);
+    expect(dialogs, `native dialogs: ${dialogs.join('; ')}`).toEqual([]);
 });

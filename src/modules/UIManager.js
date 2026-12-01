@@ -1,6 +1,7 @@
 // UIManager.js - UI panel management
 import { BALANCE } from './balance.js';
 import { netPerTrip, routeMargin, tripDays } from './Economy.js';
+import { confirmAction, toast } from './Notify.js';
 
 export class UIManager {
     constructor(
@@ -115,7 +116,7 @@ export class UIManager {
     setupRouteCloseListener() {
         const list = document.getElementById('route-list');
         if (!list) return;
-        list.addEventListener('click', (event) => {
+        list.addEventListener('click', async (event) => {
             const button = event.target.closest('[data-close-route]');
             if (!button) return;
             const routeId = parseInt(button.dataset.closeRoute, 10);
@@ -123,9 +124,21 @@ export class UIManager {
             const notice = route?.hasExclusiveRights
                 ? '\nExclusive trade rights on this lane will be dropped.'
                 : '';
-            if (!confirm(`Close this route? Its freighter will become Idle.${notice}`)) return;
+            const confirmed = await confirmAction({
+                title: 'Close this route?',
+                message: `Close this route? Its freighter will become Idle.${notice}`,
+                confirmLabel: 'Close Route',
+                cancelLabel: 'Cancel',
+            });
+            if (!confirmed) return;
             const result = this.routeManager.closeRoute(routeId);
-            if (!result.success) alert(result.error);
+            if (!result.success) {
+                toast(result.error, 'error');
+            } else {
+                const from = this.starSystemManager.getSystem(route.from)?.name ?? route.from;
+                const to = this.starSystemManager.getSystem(route.to)?.name ?? route.to;
+                toast(`Route closed: ${from} → ${to}.`, 'success');
+            }
             this.updateAll();
         });
     }
@@ -146,23 +159,23 @@ export class UIManager {
         if (this.saveCallback) {
             const success = this.saveCallback();
             if (success) {
-                alert('Game saved successfully!');
+                toast('Game saved successfully!', 'success');
             } else {
-                alert('Failed to save game.');
+                toast('Failed to save game.', 'error');
             }
         }
     }
 
-    resetGame() {
-        if (this.resetCallback) {
-            if (
-                confirm(
-                    'Are you sure you want to start a new game? Your current progress will be lost.'
-                )
-            ) {
-                this.resetCallback();
-            }
-        }
+    async resetGame() {
+        if (!this.resetCallback) return;
+        const confirmed = await confirmAction({
+            title: 'Start a new game?',
+            message:
+                'Are you sure you want to start a new game? Your current progress will be lost.',
+            confirmLabel: 'New Game',
+            cancelLabel: 'Cancel',
+        });
+        if (confirmed) this.resetCallback();
     }
 
     setSelectedSystem(system) {
@@ -173,53 +186,57 @@ export class UIManager {
 
     buyDepot() {
         if (!this.selectedSystem) {
-            alert('Please select a star system first');
+            toast('Please select a star system first', 'error');
             return;
         }
         if (!this.gameState.spend(BALANCE.depotCost)) {
-            alert('Not enough credits!');
+            toast('Not enough credits!', 'error');
             return;
         }
 
         this.gameState.addDepot(this.selectedSystem.id);
+        toast(`Depot purchased at ${this.selectedSystem.name}.`, 'success');
         this.updateAll();
     }
 
     buyWarehouse() {
         if (!this.selectedSystem) {
-            alert('Please select a star system first');
+            toast('Please select a star system first', 'error');
             return;
         }
         if (!this.gameState.spend(BALANCE.warehouseCost)) {
-            alert('Not enough credits!');
+            toast('Not enough credits!', 'error');
             return;
         }
 
         this.gameState.addWarehouse(this.selectedSystem.id);
+        toast(`Warehouse built at ${this.selectedSystem.name}.`, 'success');
         this.updateAll();
     }
 
     buyVehicle() {
         if (!this.gameState.spend(BALANCE.vehicleCost)) {
-            alert('Not enough credits!');
+            toast('Not enough credits!', 'error');
             return;
         }
 
-        this.vehicleManager.createVehicle();
+        const vehicle = this.vehicleManager.createVehicle();
+        toast(`Transport purchased: ${vehicle.name} is now Idle.`, 'success');
         this.updateAll();
     }
 
     buyPortSlot() {
         if (!this.selectedSystem) {
-            alert('Please select a star system first');
+            toast('Please select a star system first', 'error');
             return;
         }
         if (!this.gameState.spend(BALANCE.portSlotCost)) {
-            alert('Not enough credits!');
+            toast('Not enough credits!', 'error');
             return;
         }
 
         this.gameState.addPortSlot(this.selectedSystem.id);
+        toast(`Port slot added at ${this.selectedSystem.name}.`, 'success');
         this.updateAll();
     }
 
@@ -230,17 +247,21 @@ export class UIManager {
         const vehicleId = parseInt(document.getElementById('route-vehicle').value);
 
         if (isNaN(fromId) || isNaN(toId) || !goodId || isNaN(vehicleId)) {
-            alert('Please fill all route fields');
+            toast('Please fill all route fields', 'error');
             return;
         }
 
         const result = this.routeManager.createRoute(fromId, toId, goodId, vehicleId);
 
         if (!result.success) {
-            alert(result.error);
+            toast(result.error, 'error');
             return;
         }
 
+        const from = this.starSystemManager.getSystem(fromId)?.name ?? fromId;
+        const to = this.starSystemManager.getSystem(toId)?.name ?? toId;
+        const good = this.gameState.getGoodByName(goodId)?.name ?? goodId;
+        toast(`Route created: ${from} → ${to} (${good})`, 'success');
         this.updateAll();
     }
 
@@ -522,7 +543,7 @@ export class UIManager {
     buyExclusiveRights() {
         const routeIdStr = document.getElementById('exclusive-route').value;
         if (!routeIdStr) {
-            alert('Please select a route');
+            toast('Please select a route', 'error');
             return;
         }
         const routeId = parseInt(routeIdStr);
@@ -530,12 +551,13 @@ export class UIManager {
         const result = this.routeManager.purchaseExclusiveRights(routeId);
 
         if (!result.success) {
-            alert(result.error);
+            toast(result.error, 'error');
             return;
         }
 
-        alert(
-            'Exclusive trade rights purchased! Rivals are evicted from this lane and cannot route it while you pay maintenance.'
+        toast(
+            'Exclusive trade rights purchased! Rivals are evicted from this lane and cannot route it while you pay maintenance.',
+            'success'
         );
         this.updateAll();
     }
