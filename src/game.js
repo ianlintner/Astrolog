@@ -7,6 +7,8 @@ import { Renderer } from './modules/Renderer.js';
 import { InputHandler } from './modules/InputHandler.js';
 import { UIManager } from './modules/UIManager.js';
 import { RoutePlannerPanel } from './modules/RoutePlannerPanel.js';
+import { BestTradesPanel } from './modules/BestTradesPanel.js';
+import { DayCache } from './modules/DayCache.js';
 import { AICompetitorManager } from './modules/AICompetitor.js';
 import { SaveManager } from './modules/SaveManager.js';
 import { Random, seedFromSearch } from './modules/Random.js';
@@ -110,23 +112,40 @@ class Game {
             () => this.keepTrading()
         );
 
+        // Shared DOM-free context for the planner, best trades and hover tooltip.
+        this.plannerCtx = {
+            starSystemManager: this.starSystemManager,
+            gameState: this.gameState,
+            vehicleManager: this.vehicleManager,
+            routeManager: this.routeManager,
+            marketPressure: this.marketPressure,
+        };
+
         this.routePlanner = new RoutePlannerPanel({
-            ctx: {
-                starSystemManager: this.starSystemManager,
-                gameState: this.gameState,
-                vehicleManager: this.vehicleManager,
-                routeManager: this.routeManager,
-                marketPressure: this.marketPressure,
-            },
+            ctx: this.plannerCtx,
             renderer: this.renderer,
             getSelected: () => this.uiManager.selectedSystem,
             onChange: () => this.uiManager.updateAll(),
         });
         this.uiManager.setPlanner(this.routePlanner);
 
+        this.bestTradesPanel = new BestTradesPanel({
+            ctx: this.plannerCtx,
+            dayCache: new DayCache(),
+            getSelected: () => this.uiManager.selectedSystem,
+            openPlan: (toId) => this.planFromBestTrade(toId),
+        });
+        this.uiManager.setBestTradesPanel(this.bestTradesPanel);
+
         // Initialize input handler
-        this.inputHandler = new InputHandler(this.canvas, this.renderer, (system) =>
-            this.onSystemSelect(system)
+        this.inputHandler = new InputHandler(
+            this.canvas,
+            this.renderer,
+            (system) => this.onSystemSelect(system),
+            (system, x, y) => {
+                if (system) this.uiManager.showTooltip(system, x, y);
+                else this.uiManager.hideTooltip();
+            }
         );
 
         // Select initial system if this is a new game
@@ -198,6 +217,13 @@ class Game {
         if (this.routePlanner.handleSystemClick(system)) return;
         this.renderer.setSelectedSystem(system);
         this.uiManager.setSelectedSystem(system);
+    }
+
+    // A Best trades row opens the AS-UX:3 preview for the selected pair.
+    planFromBestTrade(toId) {
+        const from = this.uiManager.selectedSystem;
+        if (!from) return;
+        this.routePlanner.startPair(from.id, toId);
     }
 
     advanceDay() {

@@ -59,6 +59,22 @@ export class RoutePlannerPanel {
         this.render();
     }
 
+    // Open the preview directly for a known pair (used by BestTradesPanel's Plan button).
+    startPair(fromId, toId) {
+        const from = this.ctx.starSystemManager.getSystem(fromId);
+        const to = this.ctx.starSystemManager.getSystem(toId);
+        if (!from || !to || fromId === toId) {
+            this.start();
+            return;
+        }
+        this.state = 'preview';
+        this.fromId = fromId;
+        this.toId = toId;
+        this.goodId = null;
+        this.vehicleId = null;
+        this.render();
+    }
+
     cancel() {
         this.state = 'idle';
         this.fromId = null;

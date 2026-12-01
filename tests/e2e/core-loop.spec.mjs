@@ -277,3 +277,84 @@ test('manual route form inside <details> still creates a route', async ({ page }
     ).toBeVisible();
     expect(dialogs).toEqual([]);
 });
+
+test('best trades from here and hover tooltip on the map', async ({ page }) => {
+    const dialogs = [];
+    const pageErrors = [];
+    page.on('dialog', (dialog) => {
+        dialogs.push(`${dialog.type()}: ${dialog.message()}`);
+        dialog.dismiss();
+    });
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+
+    await page.clock.install();
+    await page.goto(URL);
+    await page.waitForFunction(
+        () => window.__astrolog?.starSystemManager?.starSystems?.length === 100
+    );
+    await page.locator('#welcome-modal .start-button').click();
+
+    // The starting system is selected at boot: its best trades render once.
+    const best = page.locator('#best-trades');
+    await expect(best).toBeVisible();
+    const rowCount = await best.locator('.best-trade-row').count();
+    expect(rowCount).toBeGreaterThanOrEqual(1);
+    expect(rowCount).toBeLessThanOrEqual(3);
+
+    const enabledPlan = best.locator('[data-plan-to]:not([disabled])').first();
+    await expect(enabledPlan).toBeVisible();
+    const destId = Number(await enabledPlan.getAttribute('data-plan-to'));
+    const destName = await page.evaluate(
+        (id) => window.__astrolog.starSystemManager.getSystem(id).name,
+        destId
+    );
+    await enabledPlan.click();
+    const preview = page.locator('#route-preview');
+    await expect(preview).toBeVisible();
+    await expect(preview).toContainText(destName);
+    await expect(preview).toContainText('days/trip');
+    await page.locator('#btn-plan-cancel').click();
+    await expect(preview).toBeHidden();
+
+    const hover = await page.evaluate(() => {
+        const { starSystemManager, gameState, renderer, canvas } = window.__astrolog;
+        const depot = starSystemManager.starSystems.find(
+            (system) => gameState.getDepotCount(system.id) > 0
+        );
+        renderer.centerCamera(depot.x, depot.y);
+        const screen = renderer.worldToScreen(depot.x, depot.y);
+        const rect = canvas.getBoundingClientRect();
+
+        // Find a screen point with no star under it for the hide assertion.
+        let empty = null;
+        for (let y = 12; y < rect.height - 12 && !empty; y += 20) {
+            for (let x = 12; x < rect.width - 12; x += 20) {
+                const world = renderer.screenToWorld(x, y);
+                if (!renderer.findSystemAtPosition(world.x, world.y)) {
+                    empty = { x: rect.left + x, y: rect.top + y };
+                    break;
+                }
+            }
+        }
+        return {
+            name: depot.name,
+            x: rect.left + screen.x,
+            y: rect.top + screen.y,
+            empty,
+        };
+    });
+    expect(hover.empty, 'expected an empty screen point').not.toBeNull();
+
+    const tooltip = page.locator('#tooltip');
+    await page.mouse.move(hover.x, hover.y);
+    await expect(tooltip).toBeVisible();
+    await expect(tooltip).toContainText(hover.name);
+    await expect(tooltip).toContainText('Port Slots');
+    await expect(tooltip).toContainText('Best:');
+    await page.screenshot({ path: resolve(screenshots, 'ux-best-trades-1280.png') });
+
+    await page.mouse.move(hover.empty.x, hover.empty.y);
+    await expect(tooltip).toBeHidden();
+    expect(dialogs, `native dialogs: ${dialogs.join('; ')}`).toEqual([]);
+    expect(pageErrors, `page errors: ${pageErrors.join('; ')}`).toEqual([]);
+});
