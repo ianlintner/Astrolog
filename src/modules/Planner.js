@@ -1,0 +1,197 @@
+// Planner.js - pure, DOM-free route planner model. Predicts a route's economics
+// exactly as RouteManager will run them (shared maths from Economy.js), so the
+// map planner and "Best trades" UI never duplicate game rules.
+import { fuelCost, netPerTrip, tripDays, tripProgress } from './Economy.js';
+
+// The stand-in freighter used when none is idle (matches VehicleManager.createVehicle).
+const STAND_IN_VEHICLE = Object.freeze({ capacity: 100, speed: 1 });
+
+// ctx = { starSystemManager, gameState, vehicleManager, routeManager, marketPressure }
+
+function idleVehicle(ctx) {
+    return ctx.vehicleManager?.getAvailableVehicles?.()[0] ?? null;
+}
+
+function activePlayerRoutes(ctx) {
+    return (ctx.routeManager?.routes ?? []).filter((r) => r.active);
+}
+
+function portsUsed(routes, systemId) {
+    return routes.filter((r) => r.from === systemId || r.to === systemId).length;
+}
+
+// Goods `from` exports that `to` imports for more than they cost, as ranked options.
+function buildOptions(ctx, from, to, path, vehicle) {
+    const warehouseBonus =
+        ((ctx.gameState?.getWarehouseCount?.(from.id) ?? 0) +
+            (ctx.gameState?.getWarehouseCount?.(to.id) ?? 0)) *
+        0.1;
+    const options = [];
+    for (const exp of from.exports) {
+        const imp = to.imports.find((i) => i.id === exp.id);
+        if (!imp || imp.price <= exp.price) continue;
+        const profit = imp.price - exp.price;
+        const margin =
+            ctx.marketPressure?.margin({ from: from.id, to: to.id, good: exp.id, profit }) ??
+            profit;
+        const route = {
+            from: from.id,
+            to: to.id,
+            good: exp.id,
+            profit,
+            effectiveProfit: margin,
+            path,
+        };
+        const perTrip = netPerTrip(route, vehicle, warehouseBonus);
+        options.push({
+            good: exp.id,
+            goodName: exp.name,
+            buy: exp.price,
+            sell: imp.price,
+            margin,
+            netPerTrip: perTrip,
+            netPerDay: Math.floor(perTrip * tripProgress(path, vehicle.speed)),
+        });
+    }
+    // Ties fall back to good id so the order is deterministic.
+    options.sort(
+        (a, b) => b.netPerDay - a.netPerDay || String(a.good).localeCompare(String(b.good))
+    );
+    return options;
+}
+
+// First failing rule, in the documented order; null when the route can be created.
+function blockedReason(ctx, from, to, options, activeRoutes, hasIdleFreighter) {
+    if (options.length === 0) return `No profitable good between ${from.name} and ${to.name}`;
+
+    const missing = [from, to].filter((s) => (ctx.gameState?.getDepotCount?.(s.id) ?? 0) === 0);
+    if (missing.length > 0) return `Needs a depot at ${missing.map((s) => s.name).join(' and ')}`;
+
+    const full = [from, to].filter(
+        (s) => portsUsed(activeRoutes, s.id) >= (ctx.gameState?.getPortSlots?.(s.id) ?? 2)
+    );
+    if (full.length > 0) {
+        return `Port slots full at ${full.map((s) => s.name).join(' and ')}. Buy a Port Slot or close a route.`;
+    }
+
+    if (!hasIdleFreighter) return 'No idle freighter. Buy a freighter or close a route.';
+    return null;
+}
+
+function buildPreview(ctx, from, to, path, vehicle, hasIdleFreighter, activeRoutes) {
+    const base = {
+        ok: false,
+        reason: null,
+        from: from.id,
+        to: to.id,
+        fromName: from.name,
+        toName: to.name,
+        path: path ?? null,
+        hops: 0,
+        tripDays: 0,
+        fuel: 0,
+        options: [],
+    };
+    if (from.id === to.id) return { ...base, reason: 'From and To systems must be different' };
+    if (!path) return { ...base, reason: `No hyperlane path between ${from.name} and ${to.name}` };
+
+    const options = buildOptions(ctx, from, to, path, vehicle);
+    const reason = blockedReason(ctx, from, to, options, activeRoutes, hasIdleFreighter);
+    return {
+        ...base,
+        ok: reason === null,
+        reason,
+        hops: path.length - 1,
+        tripDays: tripDays(path),
+        fuel: fuelCost(path),
+        options,
+    };
+}
+
+function resolveVehicle(ctx, vehicle) {
+    if (vehicle) return { vehicle, idle: vehicle.assignedRoute == null };
+    const idle = idleVehicle(ctx);
+    return idle ? { vehicle: idle, idle: true } : { vehicle: STAND_IN_VEHICLE, idle: false };
+}
+
+export function previewRoute(ctx, fromId, toId, { vehicle } = {}) {
+    const from = ctx.starSystemManager.getSystem(fromId);
+    const to = ctx.starSystemManager.getSystem(toId);
+    if (!from || !to) {
+        return {
+            ok: false,
+            reason: 'Unknown star system',
+            from: fromId,
+            to: toId,
+            path: null,
+            hops: 0,
+            tripDays: 0,
+            fuel: 0,
+            options: [],
+        };
+    }
+    const resolved = resolveVehicle(ctx, vehicle);
+    const path = fromId === toId ? null : ctx.starSystemManager.findPath(fromId, toId);
+    return buildPreview(
+        ctx,
+        from,
+        to,
+        path,
+        resolved.vehicle,
+        resolved.idle,
+        activePlayerRoutes(ctx)
+    );
+}
+
+// One breadth-first search from `sourceId`. Neighbours are visited in hyperLanes
+// order, so each path equals what StarSystemManager.findPath would return.
+function pathsFrom(starSystemManager, sourceId) {
+    const adjacency = new Map();
+    for (const { from, to } of starSystemManager.hyperLanes) {
+        if (!adjacency.has(from)) adjacency.set(from, []);
+        if (!adjacency.has(to)) adjacency.set(to, []);
+        adjacency.get(from).push(to);
+        adjacency.get(to).push(from);
+    }
+    const parent = new Map([[sourceId, null]]);
+    const order = [sourceId];
+    for (let i = 0; i < order.length; i++) {
+        for (const next of adjacency.get(order[i]) ?? []) {
+            if (parent.has(next)) continue;
+            parent.set(next, order[i]);
+            order.push(next);
+        }
+    }
+    const pathTo = (id) => {
+        const path = [];
+        for (let at = id; at !== null; at = parent.get(at)) path.push(at);
+        return path.reverse();
+    };
+    return order.slice(1).map((id) => ({ id, path: pathTo(id) }));
+}
+
+export function bestTradesFrom(ctx, systemId, { limit = 3, vehicle } = {}) {
+    const from = ctx.starSystemManager.getSystem(systemId);
+    if (!from) return [];
+    const resolved = resolveVehicle(ctx, vehicle);
+    const activeRoutes = activePlayerRoutes(ctx);
+
+    const trades = [];
+    for (const { id, path } of pathsFrom(ctx.starSystemManager, systemId)) {
+        const to = ctx.starSystemManager.getSystem(id);
+        const preview = buildPreview(
+            ctx,
+            from,
+            to,
+            path,
+            resolved.vehicle,
+            resolved.idle,
+            activeRoutes
+        );
+        if (preview.options.length === 0) continue;
+        const { options, ...summary } = preview;
+        trades.push({ ...summary, ...options[0] });
+    }
+    trades.sort((a, b) => b.netPerDay - a.netPerDay || a.to - b.to);
+    return trades.slice(0, Math.max(0, limit));
+}
