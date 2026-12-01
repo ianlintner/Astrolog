@@ -1,11 +1,7 @@
-import { mkdirSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
+import { shot } from './shots.mjs';
 
 const URL = '/astrolog/?seed=42&test=1';
-const screenshots = resolve(dirname(fileURLToPath(import.meta.url)), '../../docs/screenshots');
-mkdirSync(screenshots, { recursive: true });
 
 async function startGame(page) {
     await page.clock.install();
@@ -61,7 +57,7 @@ test('charter win: reaching the target shows the result overlay and captures 128
     await expect(overlay.locator('#btn-charter-continue')).toBeVisible();
     await expect(overlay.locator('#charter-best')).toContainText('Best result:');
 
-    await page.screenshot({ path: resolve(screenshots, 'charter-win-1280.png') });
+    await shot(page, 'charter-win-1280.png');
 
     const saved = await page.evaluate(() =>
         JSON.parse(localStorage.getItem('space-logistics-tycoon-save'))
@@ -102,7 +98,7 @@ test('charter loss: deadline overlay, New charter restarts in place, captures 12
     await expect(overlay.locator('#charter-stats')).toContainText('Freighters:');
     await expect(overlay.locator('#charter-rivals')).toContainText('StarCorp Industries');
 
-    await page.screenshot({ path: resolve(screenshots, 'charter-lose-1280.png') });
+    await shot(page, 'charter-lose-1280.png');
 
     // Overlay pauses the world: the day must not move while it is open.
     await page.clock.runFor(3 * 5000);

@@ -105,6 +105,21 @@ second route through the UI, advances 60 s of game time, verifies save/reload an
 fails on any console error, page error or failed request. `test-results/` and
 `playwright-report/` are generated and ignored by git and Prettier.
 
+### Playwright projects
+
+The `chromium` project runs the desktop specs at 1280x720. The `phone` project runs only
+`*.phone.spec.mjs` at 390x844 with touch and mobile emulation, so the two viewports stay independent.
+
+### Screenshots
+
+Specs capture through `shot(page, name)` from `tests/e2e/shots.mjs`. A plain smoke run writes to the
+gitignored `test-results/shots/` directory and never dirties tracked captures. To refresh the
+committed `docs/screenshots/*.png` files, opt in explicitly:
+
+```bash
+UPDATE_SCREENSHOTS=1 npm run test:smoke
+```
+
 ## CI/CD Pipeline
 
 The GitHub Actions workflow runs automatically on:
