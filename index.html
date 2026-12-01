@@ -213,6 +213,62 @@
                 display: none;
                 z-index: 2500;
             }
+            #toasts {
+                position: fixed;
+                top: 10px;
+                left: 10px;
+                z-index: 3000;
+                display: flex;
+                flex-direction: column;
+                gap: 6px;
+                max-width: 360px;
+                pointer-events: none;
+            }
+            .toast {
+                padding: 8px 12px;
+                background: #001100;
+                border: 1px solid #0f0;
+                border-left: 4px solid #0f0;
+                color: #0f0;
+                font-size: 12px;
+                box-shadow: 0 0 10px rgba(0, 255, 0, 0.25);
+                overflow-wrap: anywhere;
+            }
+            .toast-success {
+                border-color: #0ff;
+                border-left-color: #0ff;
+                color: #0ff;
+            }
+            .toast-error {
+                background: #1a0000;
+                border-color: #f00;
+                border-left-color: #f00;
+                color: #f88;
+            }
+            #confirm-modal {
+                position: fixed;
+                top: 0;
+                left: 0;
+                width: 100%;
+                height: 100%;
+                background: rgba(0, 0, 0, 0.85);
+                z-index: 2600;
+                display: none;
+                justify-content: center;
+                align-items: center;
+            }
+            #confirm-modal .modal-content {
+                max-width: 420px;
+            }
+            #confirm-message {
+                white-space: pre-line;
+            }
+            .confirm-actions {
+                display: flex;
+                justify-content: flex-end;
+                gap: 10px;
+                margin-top: 20px;
+            }
             #charter-hud {
                 margin: 8px 0 12px 0;
                 padding: 8px;

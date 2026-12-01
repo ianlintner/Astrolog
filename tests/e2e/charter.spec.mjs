@@ -17,13 +17,20 @@ async function startGame(page) {
     await expect(page.locator('#welcome-modal')).toBeHidden();
 }
 
-function watchErrors(page) {
+function watchPage(page) {
     const errors = [];
+    const dialogs = [];
     page.on('console', (msg) => {
         if (msg.type() === 'error') errors.push(msg.text());
     });
     page.on('pageerror', (error) => errors.push(error.message));
-    return errors;
+    // A native dialog is never acceptable: record it and dismiss so the test
+    // can finish and report the regression at the end.
+    page.on('dialog', (dialog) => {
+        dialogs.push(`${dialog.type()}: ${dialog.message()}`);
+        dialog.dismiss();
+    });
+    return { errors, dialogs };
 }
 
 // Read the target from the HUD so the fixture stays valid when AS-PLAY:5 retunes it.
@@ -37,7 +44,7 @@ async function charterTarget(page) {
 test('charter win: reaching the target shows the result overlay and captures 1280x720', async ({
     page,
 }) => {
-    const errors = watchErrors(page);
+    const { errors, dialogs } = watchPage(page);
     await startGame(page);
 
     await expect(page.locator('#charter-progress-text')).toContainText('10 000');
@@ -65,12 +72,13 @@ test('charter win: reaching the target shows the result overlay and captures 128
         await page.evaluate(() => JSON.parse(localStorage.getItem('astrolog-best')).credits)
     ).toBeGreaterThanOrEqual(target);
     expect(errors).toEqual([]);
+    expect(dialogs, `native dialogs: ${dialogs.join('; ')}`).toEqual([]);
 });
 
 test('charter loss: deadline overlay, New charter restarts in place, captures 1280x720', async ({
     page,
 }) => {
-    const errors = watchErrors(page);
+    const { errors, dialogs } = watchPage(page);
     await startGame(page);
 
     // Fresh game with no player routes. Jump near the deadline instead of idling
@@ -124,10 +132,11 @@ test('charter loss: deadline overlay, New charter restarts in place, captures 12
     await page.clock.runFor(5000);
     await expect(page.locator('#day')).toHaveText('2');
     expect(errors).toEqual([]);
+    expect(dialogs, `native dialogs: ${dialogs.join('; ')}`).toEqual([]);
 });
 
 test('keep trading continues the sandbox with a won charter', async ({ page }) => {
-    const errors = watchErrors(page);
+    const { errors, dialogs } = watchPage(page);
     await startGame(page);
 
     const target = await charterTarget(page);
@@ -150,4 +159,5 @@ test('keep trading continues the sandbox with a won charter', async ({ page }) =
     expect(after.day).toBe(3);
     expect(after.saved.continued).toBe(true);
     expect(errors).toEqual([]);
+    expect(dialogs, `native dialogs: ${dialogs.join('; ')}`).toEqual([]);
 });
