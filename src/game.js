@@ -10,7 +10,8 @@ import { AICompetitorManager } from './modules/AICompetitor.js';
 import { SaveManager } from './modules/SaveManager.js';
 import { Random, seedFromSearch } from './modules/Random.js';
 import { Charter, isBetterResult, resultFrom } from './modules/Charter.js';
-import { dailyUpkeep, MarketPressure } from './modules/Economy.js';
+import { MarketPressure } from './modules/Economy.js';
+import { advanceWorldDay, startNewWorld } from './modules/World.js';
 
 const BEST_RESULT_KEY = 'astrolog-best';
 
@@ -139,17 +140,8 @@ class Game {
     }
 
     startNewGame() {
-        // Create AI competitors
-        this.aiCompetitorManager.createAIPlayer('StarCorp Industries', 'medium');
-        this.aiCompetitorManager.createAIPlayer('Galactic Express', 'easy');
-
-        // Generate game world
-        this.starSystemManager.generateStarSystems();
-        this.starSystemManager.generateHyperLanes();
-        this.starSystemManager.assignSystemEconomies();
-
-        // Set up initial player infrastructure
-        this.setupInitialPlayerState();
+        // Rivals, galaxy and starter package: shared with the headless balance sim.
+        this.initialStartingSystem = startNewWorld(this);
     }
 
     loadSavedGame(savedGame) {
@@ -195,31 +187,7 @@ class Game {
         // The result overlay pauses both the player economy and the AI rivals.
         if (this.uiManager?.isCharterOverlayOpen()) return;
 
-        this.gameState.advanceDay();
-
-        // Smoothed market pressure decays daily; today's trips use today's margins.
-        this.marketPressure.refresh();
-
-        // Player maintains trade rights
-        this.gameState.maintainTradeRights(this.routeManager);
-
-        // Every owned freighter costs upkeep each day, assigned or idle.
-        this.gameState.chargeRunningCost(dailyUpkeep(this.vehicleManager.getCount()));
-
-        // Process player routes
-        this.routeManager.processRoutes();
-
-        // Process AI turns
-        const aiPlayers = this.aiCompetitorManager.getAllAIPlayers();
-        aiPlayers.forEach((aiPlayer) => {
-            // AI processes routes to earn income
-            this.aiCompetitorManager.processAIRoutes(aiPlayer);
-
-            // AI takes actions (every 3 days to reduce frequency)
-            if (this.gameState.day % 3 === 0) {
-                this.aiCompetitorManager.processAITurn(aiPlayer);
-            }
-        });
+        advanceWorldDay(this);
 
         this.uiManager.updateStats();
         this.uiManager.updateRouteList();
@@ -298,96 +266,6 @@ class Game {
         this.renderer.render();
 
         requestAnimationFrame(() => this.gameLoop());
-    }
-
-    setupInitialPlayerState() {
-        // Find two nearby connected systems with compatible exports/imports
-        const systems = this.starSystemManager.starSystems;
-        let startRoute = null;
-
-        // Search for a good starting route between nearby systems
-        for (let i = 0; i < systems.length && !startRoute; i++) {
-            const sys1 = systems[i];
-            // Find connected systems through hyperlanes
-            const connectedIds = this.starSystemManager.hyperLanes
-                .filter((lane) => lane.from === sys1.id || lane.to === sys1.id)
-                .map((lane) => (lane.from === sys1.id ? lane.to : lane.from));
-
-            for (const sys2Id of connectedIds) {
-                // Find system by ID (don't assume array index equals system ID)
-                const sys2 = systems.find((s) => s.id === sys2Id);
-                if (!sys2) continue;
-
-                // Check if sys1 exports something sys2 imports
-                for (const exp of sys1.exports) {
-                    const imp = sys2.imports.find((i) => i.id === exp.id);
-                    if (imp && imp.price - exp.price > 0) {
-                        startRoute = {
-                            from: sys1,
-                            to: sys2,
-                            good: exp.id,
-                            profit: imp.price - exp.price,
-                        };
-                        break;
-                    }
-                }
-                if (startRoute) break;
-            }
-        }
-
-        // Fallback: if no profitable route found, search for any valid export/import match
-        if (!startRoute && systems.length >= 2) {
-            for (let i = 0; i < systems.length && !startRoute; i++) {
-                const sys1 = systems[i];
-                if (!sys1.exports || sys1.exports.length === 0) continue;
-
-                for (let j = 0; j < systems.length && !startRoute; j++) {
-                    if (i === j) continue;
-                    const sys2 = systems[j];
-                    if (!sys2.imports) continue;
-
-                    for (const exp of sys1.exports) {
-                        const imp = sys2.imports.find((item) => item.id === exp.id);
-                        if (imp) {
-                            startRoute = {
-                                from: sys1,
-                                to: sys2,
-                                good: exp.id,
-                                profit: Math.max(imp.price - exp.price, 10),
-                            };
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-
-        // If still no route found (shouldn't happen), skip initial setup
-        if (!startRoute) {
-            return;
-        }
-
-        // Add depots in both systems
-        this.gameState.addDepot(startRoute.from.id);
-        this.gameState.addDepot(startRoute.to.id);
-
-        // Create two vehicles: one for the route, one spare for expansion
-        const vehicle1 = this.vehicleManager.createVehicle();
-        this.vehicleManager.createVehicle(); // Spare vehicle (result not needed)
-
-        // Create the initial route
-        this.routeManager.createRoute(
-            startRoute.from.id,
-            startRoute.to.id,
-            startRoute.good,
-            vehicle1.id
-        );
-
-        // Store starting system to select after renderer is ready
-        this.initialStartingSystem = startRoute.from;
-
-        // Note: The initial infrastructure is a starter bonus - costs are not deducted
-        // Cost reference: Depots = 500cr each, Vehicles = 2000cr each (defined in UIManager.js)
     }
 }
 

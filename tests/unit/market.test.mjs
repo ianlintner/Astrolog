@@ -51,6 +51,9 @@ function fixture() {
     ai.marketPressure = pressure;
     gameState.initializeSystem(0);
     gameState.initializeSystem(1);
+    // These tests exercise slots and exclusive rights, not the opening budget: start
+    // rich enough to buy any of them whatever the balance pass sets their prices to.
+    gameState.credits = (BALANCE.exclusiveRightsCost + BALANCE.portSlotCost) * 4;
     return { gameState, starSystems, vehicles, routes, ai, pressure };
 }
 

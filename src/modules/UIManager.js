@@ -34,6 +34,7 @@ export class UIManager {
         this.setupRouteCloseListener();
         this.setupCharterListeners();
         this.setupCharterGoalText();
+        this.setupPriceText();
     }
 
     setCharter(charter) {
@@ -60,6 +61,24 @@ export class UIManager {
         const days = document.getElementById('charter-days-text');
         if (target) target.textContent = this.formatNumber(BALANCE.charterTarget);
         if (days) days.textContent = BALANCE.charterDays;
+    }
+
+    // Prices shown in buttons and help text come from BALANCE, never from the HTML.
+    setupPriceText() {
+        for (const el of document.querySelectorAll('[data-price]')) {
+            const value = BALANCE[el.dataset.price];
+            if (value !== undefined) el.textContent = this.formatNumber(value);
+        }
+        const titles = {
+            'btn-buy-depot': 'depotCost',
+            'btn-buy-warehouse': 'warehouseCost',
+            'btn-buy-vehicle': 'vehicleCost',
+            'btn-buy-slot': 'portSlotCost',
+        };
+        for (const [id, key] of Object.entries(titles)) {
+            const button = document.getElementById(id);
+            if (button) button.title = `Cost: ${this.formatNumber(BALANCE[key])} credits`;
+        }
     }
 
     formatNumber(value) {

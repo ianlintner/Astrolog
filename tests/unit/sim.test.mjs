@@ -1,0 +1,136 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+    CHECK_BANDS,
+    checkReport,
+    createWorld,
+    median,
+    parseArgs,
+    playCharter,
+    summarize,
+} from '../../scripts/sim.mjs';
+
+test('median handles odd, even and empty lists', () => {
+    assert.equal(median([3, 1, 2]), 2);
+    assert.equal(median([4, 1, 3, 2]), 2.5);
+    assert.equal(median([]), null);
+});
+
+test('parseArgs reads --seeds, --json and --check and rejects nonsense', () => {
+    assert.deepEqual(parseArgs([]), { seeds: 20, json: false, check: false });
+    assert.deepEqual(parseArgs(['--seeds', '5', '--json', '--check']), {
+        seeds: 5,
+        json: true,
+        check: true,
+    });
+    assert.equal(parseArgs(['--seeds=7']).seeds, 7);
+    assert.throws(() => parseArgs(['--seeds', '0']));
+    assert.throws(() => parseArgs(['--bogus']));
+});
+
+test('a charter is deterministic per seed and policy', () => {
+    assert.deepEqual(playCharter(3, 'greedy'), playCharter(3, 'greedy'));
+    assert.deepEqual(playCharter(3, 'idle'), playCharter(3, 'idle'));
+    assert.throws(() => playCharter(1, 'nonsense'), /Unknown policy/);
+});
+
+test('the idle policy keeps only the starter package', () => {
+    const run = playCharter(5, 'idle');
+    assert.equal(run.vehicles, 2);
+    assert.equal(run.routes, 1);
+    assert.notEqual(run.status, 'running');
+});
+
+test('the greedy policy expands past the starter package', () => {
+    const run = playCharter(5, 'greedy');
+    assert.ok(run.vehicles > 2 || run.routes > 1, 'greedy should buy freighters or routes');
+});
+
+test('rivals stay in the game: they own routes in most seeds', () => {
+    // A rival priced out of its first freighter would silently disable market pressure.
+    const runs = [1, 2, 3, 4, 5, 6].map((seed) => playCharter(seed, 'idle'));
+    const active = runs.filter((r) => r.rivalVehicles > 0 && r.rivalRoutes > 0);
+    assert.ok(active.length >= 4, `rivals active in ${active.length}/6 seeds`);
+});
+
+test('createWorld matches the starter package of the real game', () => {
+    const world = createWorld(7);
+    assert.equal(world.vehicleManager.getCount(), 2);
+    assert.equal(world.routeManager.getActiveRoutes().length, 1);
+    assert.equal(world.gameState.credits, 10000);
+    assert.equal(world.aiCompetitorManager.getAllAIPlayers().length, 2);
+});
+
+test('summarize computes win rate, medians and bankruptcies', () => {
+    const runs = [
+        { status: 'won', day: 60, credits: 100, bankrupt: false, rivalRoutes: 2 },
+        { status: 'won', day: 80, credits: 300, bankrupt: false, rivalRoutes: 4 },
+        { status: 'lost', day: 121, credits: -50, bankrupt: true, rivalRoutes: 3 },
+        { status: 'lost', day: 121, credits: 20, bankrupt: false, rivalRoutes: 3 },
+    ];
+    const summary = summarize(runs);
+    assert.equal(summary.winRate, 0.5);
+    assert.equal(summary.medianWinDay, 70);
+    assert.equal(summary.earliestWinDay, 60);
+    assert.equal(summary.medianFinalCredits, 60);
+    assert.equal(summary.bankruptcies, 1);
+});
+
+function reportWith(idle, greedy) {
+    return {
+        policies: {
+            idle: { seeds: 20, ...idle },
+            greedy: { seeds: 20, ...greedy },
+        },
+    };
+}
+
+const GOOD_IDLE = { winRate: 0, medianFinalCredits: 1000, bankruptcies: 5 };
+const GOOD_GREEDY = {
+    winRate: 0.7,
+    earliestWinDay: 80,
+    medianFinalCredits: 1000,
+    bankruptcies: 0,
+};
+
+test('checkReport accepts an in-band report', () => {
+    assert.deepEqual(checkReport(reportWith(GOOD_IDLE, GOOD_GREEDY)), []);
+});
+
+test('checkReport fails when idle wins too often', () => {
+    const failures = checkReport(reportWith({ ...GOOD_IDLE, winRate: 0.2 }, GOOD_GREEDY));
+    assert.equal(failures.length, 1);
+    assert.match(failures[0], /idle loses 80%/);
+});
+
+test('checkReport fails when greedy wins outside 50-85 %', () => {
+    for (const winRate of [0.45, 0.9]) {
+        const failures = checkReport(reportWith(GOOD_IDLE, { ...GOOD_GREEDY, winRate }));
+        assert.equal(failures.length, 1, `winRate ${winRate}`);
+        assert.match(failures[0], /greedy wins/);
+    }
+    // Band edges are inclusive.
+    for (const winRate of [CHECK_BANDS.greedyMinWinRate, CHECK_BANDS.greedyMaxWinRate]) {
+        assert.deepEqual(checkReport(reportWith(GOOD_IDLE, { ...GOOD_GREEDY, winRate })), []);
+    }
+});
+
+test('checkReport fails on a greedy win before day 50', () => {
+    const failures = checkReport(reportWith(GOOD_IDLE, { ...GOOD_GREEDY, earliestWinDay: 49 }));
+    assert.equal(failures.length, 1);
+    assert.match(failures[0], /day 49/);
+    assert.deepEqual(
+        checkReport(reportWith(GOOD_IDLE, { ...GOOD_GREEDY, earliestWinDay: 50 })),
+        []
+    );
+});
+
+test('checkReport fails when the median greedy run is bankrupt', () => {
+    const byCount = checkReport(reportWith(GOOD_IDLE, { ...GOOD_GREEDY, bankruptcies: 10 }));
+    assert.equal(byCount.length, 1);
+    const byCredits = checkReport(
+        reportWith(GOOD_IDLE, { ...GOOD_GREEDY, medianFinalCredits: -1 })
+    );
+    assert.equal(byCredits.length, 1);
+    assert.match(byCredits[0], /bankrupt/);
+});

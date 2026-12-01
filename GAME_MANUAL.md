@@ -40,13 +40,13 @@ All game management happens through the right panel:
 
 ### 2. Build a Depot
 
-- With a system selected, click "Buy Depot (500cr)"
+- With a system selected, click "Buy Depot (4,000cr)"
 - Depots are required to create trade routes
 - Build depots in at least 2 systems to create a route
 
 ### 3. Buy Your First Vehicle
 
-- Click "Buy Transport (2000cr)"
+- Click "Buy Transport (240,000cr)"
 - This gives you a 100-unit cargo ship
 - Vehicles can be assigned to one route each
 
@@ -78,7 +78,7 @@ Look for:
 
 ### Warehouse Strategy
 
-- Warehouses cost 1000cr
+- Warehouses cost 20,000cr
 - Each warehouse adds +10% profit bonus to routes
 - Build in both origin and destination for maximum effect
 - Example: 2 warehouses = +20% profit boost
@@ -166,12 +166,12 @@ Daily Income = Income per Trip × Trips per Day × (1 + Warehouse Bonus)
 
 ### Infrastructure Costs
 
-| Item      | Cost   | Benefit                                   |
-| --------- | ------ | ----------------------------------------- |
-| Depot     | 500cr  | Required for routes                       |
-| Warehouse | 1000cr | +10% profit bonus                         |
-| Transport | 2000cr | 100-unit capacity                         |
-| Port Slot | 1500cr | One more player route touching the system |
+| Item      | Cost      | Benefit                                   |
+| --------- | --------- | ----------------------------------------- |
+| Depot     | 4,000cr   | Required for routes                       |
+| Warehouse | 20,000cr  | +10% profit bonus                         |
+| Transport | 240,000cr | 100-unit capacity                         |
+| Port Slot | 30,000cr  | One more player route touching the system |
 
 ## Troubleshooting
 
@@ -195,7 +195,7 @@ Daily Income = Income per Trip × Trips per Day × (1 + Warehouse Bonus)
 ### "<system> has N/N port slots in use"
 
 - Both the origin and destination need a free slot for each player route
-- Close an idle route or select the system and Buy Port Slot (1500cr)
+- Close an idle route or select the system and Buy Port Slot (30,000cr)
 
 ### "Effective margin is lower than the base profit"
 
@@ -248,15 +248,15 @@ Trade rights give you exclusive access to a specific trade route (from-to-good c
 
 #### Cost
 
-- **Upfront**: 5000 credits
-- **Maintenance**: 100 credits per day per trade right
+- **Upfront**: 150,000 credits
+- **Maintenance**: 2,000 credits per day per trade right
 
 #### How to Purchase
 
 1. Create an active trade route
 2. Go to "Trade Rights Management" section
 3. Select your route from the dropdown
-4. Click "Buy Exclusive Rights (5000cr)"
+4. Click "Buy Exclusive Rights (150,000cr)"
 
 #### Benefits
 

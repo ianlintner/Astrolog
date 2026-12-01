@@ -1,0 +1,399 @@
+#!/usr/bin/env node
+// sim.mjs - headless, seeded balance simulation for Astrolog.
+//
+// Plays whole charters (day 1 .. win/loss) with two scripted policies and reports
+// win rate, median win day, median final credits and bankruptcies per policy.
+// It imports only the DOM-free game modules and the same world setup / daily step
+// the browser game uses (src/modules/World.js), so the numbers are the real game's.
+//
+//   node scripts/sim.mjs [--seeds N] [--json] [--check]
+//
+// --check exits non-zero unless the balance bands in CHECK_BANDS hold.
+import { pathToFileURL } from 'node:url';
+import { BALANCE } from '../src/modules/balance.js';
+import { Charter } from '../src/modules/Charter.js';
+import { MarketPressure, netPerTrip, tripProgress } from '../src/modules/Economy.js';
+import { AICompetitorManager } from '../src/modules/AICompetitor.js';
+import { GameState } from '../src/modules/GameState.js';
+import { Random } from '../src/modules/Random.js';
+import { RouteManager } from '../src/modules/Route.js';
+import { StarSystemManager } from '../src/modules/StarSystem.js';
+import { VehicleManager } from '../src/modules/Vehicle.js';
+import { advanceWorldDay, startNewWorld } from '../src/modules/World.js';
+
+export const DEFAULT_SEEDS = 20;
+export const POLICIES = ['idle', 'greedy'];
+
+// Pass bands for --check (fractions of seeds, or days).
+export const CHECK_BANDS = Object.freeze({
+    idleMinLossRate: 0.9,
+    greedyMinWinRate: 0.5,
+    greedyMaxWinRate: 0.85,
+    greedyEarliestWinDay: 50,
+});
+
+// Greedy-policy tuning (the player's habits, not the game's economy).
+const GREEDY = Object.freeze({
+    actEveryDays: 3,
+    // Credits kept in hand after any purchase so one bad day cannot bankrupt the run.
+    cashBuffer: 1000,
+    // "Rich": enough spare cash after paying for exclusive rights.
+    richMultiple: 3,
+});
+
+export function createWorld(seed) {
+    const random = new Random(seed);
+    const gameState = new GameState();
+    const starSystemManager = new StarSystemManager(gameState, random);
+    const vehicleManager = new VehicleManager();
+    const marketPressure = new MarketPressure();
+    const routeManager = new RouteManager(
+        gameState,
+        starSystemManager,
+        vehicleManager,
+        marketPressure
+    );
+    const aiCompetitorManager = new AICompetitorManager(
+        gameState,
+        starSystemManager,
+        vehicleManager,
+        routeManager,
+        random,
+        marketPressure
+    );
+    routeManager.aiCompetitorManager = aiCompetitorManager;
+    marketPressure.sourceFns = [
+        () => routeManager.routes,
+        () => aiCompetitorManager.aiPlayers.flatMap((ai) => ai.routes),
+    ];
+
+    const world = {
+        random,
+        gameState,
+        starSystemManager,
+        vehicleManager,
+        routeManager,
+        aiCompetitorManager,
+        marketPressure,
+        charter: new Charter(),
+    };
+    startNewWorld(world);
+    marketPressure.refresh();
+    return world;
+}
+
+// Hop counts from one system to every reachable system (breadth first).
+function hopsFrom(adjacency, source) {
+    const hops = new Map([[source, 0]]);
+    const queue = [source];
+    for (let i = 0; i < queue.length; i++) {
+        const current = queue[i];
+        for (const next of adjacency.get(current) ?? []) {
+            if (hops.has(next)) continue;
+            hops.set(next, hops.get(current) + 1);
+            queue.push(next);
+        }
+    }
+    return hops;
+}
+
+// Lazily cached hop table: the hyperlane graph never changes during a charter.
+function hopTable(world) {
+    if (world.hopCache) return world.hopCache;
+    const adjacency = new Map();
+    for (const { from, to } of world.starSystemManager.hyperLanes) {
+        if (!adjacency.has(from)) adjacency.set(from, []);
+        if (!adjacency.has(to)) adjacency.set(to, []);
+        adjacency.get(from).push(to);
+        adjacency.get(to).push(from);
+    }
+    world.hopCache = new Map(
+        world.starSystemManager.starSystems.map((s) => [s.id, hopsFrom(adjacency, s.id)])
+    );
+    return world.hopCache;
+}
+
+function activePlayerRoutes(world) {
+    return world.routeManager.routes.filter((r) => r.active);
+}
+
+function slotsFree(world, systemId) {
+    const used = activePlayerRoutes(world).filter(
+        (r) => r.from === systemId || r.to === systemId
+    ).length;
+    return used < world.gameState.getPortSlots(systemId);
+}
+
+// The best net-credits-per-day route a given freighter could start right now,
+// together with what it costs to get the depots in place. Candidates the player
+// cannot afford (route depots + cash buffer) are skipped.
+export function bestAvailableRoute(world, vehicle, budget) {
+    const { gameState, starSystemManager, routeManager, marketPressure } = world;
+    const hops = hopTable(world);
+    let best = null;
+
+    for (const from of starSystemManager.starSystems) {
+        if (!slotsFree(world, from.id)) continue;
+        const reach = hops.get(from.id);
+        for (const exp of from.exports) {
+            for (const to of starSystemManager.starSystems) {
+                if (to.id === from.id || !reach.has(to.id)) continue;
+                const imp = to.imports.find((i) => i.id === exp.id);
+                if (!imp || imp.price <= exp.price) continue;
+                if (!slotsFree(world, to.id)) continue;
+                if (routeManager.isRouteBlocked(from.id, to.id, exp.id, world.aiCompetitorManager))
+                    continue;
+
+                const depotsNeeded =
+                    (gameState.getDepotCount(from.id) > 0 ? 0 : 1) +
+                    (gameState.getDepotCount(to.id) > 0 ? 0 : 1);
+                const outlay = depotsNeeded * BALANCE.depotCost;
+                if (outlay > budget) continue;
+
+                // Only the hop count matters to the maths, so a stand-in path is enough.
+                const candidate = {
+                    from: from.id,
+                    to: to.id,
+                    good: exp.id,
+                    profit: imp.price - exp.price,
+                    path: new Array(reach.get(to.id) + 1),
+                };
+                candidate.effectiveProfit = marketPressure.margin(candidate);
+                const netPerDay =
+                    netPerTrip(candidate, vehicle) * tripProgress(candidate.path, vehicle.speed);
+                if (netPerDay > 0 && (!best || netPerDay > best.netPerDay)) {
+                    best = { from: from.id, to: to.id, good: exp.id, netPerDay, outlay };
+                }
+            }
+        }
+    }
+    return best;
+}
+
+// A freighter as the shop sells it (matches VehicleManager.createVehicle).
+const NEW_FREIGHTER = Object.freeze({ capacity: 100, speed: 1 });
+
+// One greedy decision round (every GREEDY.actEveryDays days).
+function greedyTurn(world) {
+    const { gameState, vehicleManager, routeManager } = world;
+
+    // Buy a freighter when none is idle, one is affordable together with the depots
+    // its route needs, and that route would out-earn the new freighter's upkeep.
+    let idle = vehicleManager.getAvailableVehicles()[0];
+    if (!idle) {
+        const budget = gameState.credits - BALANCE.vehicleCost - GREEDY.cashBuffer;
+        const pick = budget >= 0 ? bestAvailableRoute(world, NEW_FREIGHTER, budget) : null;
+        if (pick && pick.netPerDay > BALANCE.dailyUpkeepPerVehicle) {
+            gameState.spend(BALANCE.vehicleCost);
+            idle = vehicleManager.createVehicle();
+        }
+    }
+
+    // Put an idle freighter on the best available net/day route, buying depots first.
+    if (idle) {
+        const pick = bestAvailableRoute(world, idle, gameState.credits - GREEDY.cashBuffer);
+        if (pick) {
+            for (const systemId of [pick.from, pick.to]) {
+                if (gameState.getDepotCount(systemId) === 0 && gameState.spend(BALANCE.depotCost)) {
+                    gameState.addDepot(systemId);
+                }
+            }
+            routeManager.createRoute(pick.from, pick.to, pick.good, idle.id);
+        }
+    }
+
+    // When rich, lock in the top route with exclusive rights (evicts rivals, blocks re-entry).
+    const richLine = BALANCE.exclusiveRightsCost * GREEDY.richMultiple + GREEDY.cashBuffer;
+    if (gameState.credits >= richLine) {
+        const top = activePlayerRoutes(world)
+            .filter((r) => !r.hasExclusiveRights)
+            .sort((a, b) => b.effectiveProfit - a.effectiveProfit)[0];
+        if (top) routeManager.purchaseExclusiveRights(top.id);
+    }
+}
+
+const POLICY_TURNS = {
+    idle: () => {},
+    greedy: greedyTurn,
+};
+
+// Play one full charter. Returns the outcome of the run.
+export function playCharter(seed, policy) {
+    const turn = POLICY_TURNS[policy];
+    if (!turn) throw new Error(`Unknown policy "${policy}" (expected ${POLICIES.join(' | ')})`);
+
+    const world = createWorld(seed);
+    const { gameState, charter } = world;
+    let peakCredits = gameState.credits;
+
+    // The policy acts on day 1 and then every few days, like a player at the screen.
+    if (gameState.day % GREEDY.actEveryDays === 1) turn(world);
+    while (charter.isRunning) {
+        advanceWorldDay(world);
+        peakCredits = Math.max(peakCredits, gameState.credits);
+        charter.check(gameState);
+        if (charter.isRunning && gameState.day % GREEDY.actEveryDays === 1) turn(world);
+    }
+
+    return {
+        seed,
+        policy,
+        status: charter.status,
+        reason: charter.reason,
+        day: gameState.day,
+        credits: Math.floor(gameState.credits),
+        peakCredits: Math.floor(peakCredits),
+        bankrupt: charter.reason === 'bankrupt',
+        vehicles: world.vehicleManager.getCount(),
+        routes: world.routeManager.routes.filter((r) => r.active).length,
+        // Rivals must stay in the game: a rival that never trades silently turns
+        // market pressure off, whatever the player's numbers look like.
+        rivalVehicles: world.aiCompetitorManager.aiPlayers.reduce(
+            (sum, ai) => sum + ai.vehicles.length,
+            0
+        ),
+        rivalRoutes: world.aiCompetitorManager.aiPlayers.reduce(
+            (sum, ai) => sum + ai.routes.filter((r) => r.active).length,
+            0
+        ),
+    };
+}
+
+export function median(values) {
+    if (values.length === 0) return null;
+    const sorted = [...values].sort((a, b) => a - b);
+    const mid = Math.floor(sorted.length / 2);
+    return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+export function summarize(runs) {
+    const wins = runs.filter((r) => r.status === 'won');
+    return {
+        seeds: runs.length,
+        wins: wins.length,
+        winRate: runs.length ? wins.length / runs.length : 0,
+        medianWinDay: median(wins.map((r) => r.day)),
+        earliestWinDay: wins.length ? Math.min(...wins.map((r) => r.day)) : null,
+        medianFinalCredits: median(runs.map((r) => r.credits)),
+        bankruptcies: runs.filter((r) => r.bankrupt).length,
+        medianRivalRoutes: median(runs.map((r) => r.rivalRoutes)),
+    };
+}
+
+export function simulate({ seeds = DEFAULT_SEEDS, policies = POLICIES } = {}) {
+    const report = {
+        charter: { target: BALANCE.charterTarget, days: BALANCE.charterDays },
+        seeds,
+        policies: {},
+    };
+    for (const policy of policies) {
+        const runs = [];
+        for (let seed = 1; seed <= seeds; seed++) runs.push(playCharter(seed, policy));
+        report.policies[policy] = summarize(runs);
+    }
+    return report;
+}
+
+// Returns the list of failed expectations (empty = balance is in band).
+export function checkReport(report, bands = CHECK_BANDS) {
+    const failures = [];
+    const { idle, greedy } = report.policies;
+
+    if (idle) {
+        const lossRate = 1 - idle.winRate;
+        if (lossRate < bands.idleMinLossRate) {
+            failures.push(
+                `idle loses ${pct(lossRate)} of seeds, need >= ${pct(bands.idleMinLossRate)}`
+            );
+        }
+    }
+    if (greedy) {
+        if (greedy.winRate < bands.greedyMinWinRate || greedy.winRate > bands.greedyMaxWinRate) {
+            failures.push(
+                `greedy wins ${pct(greedy.winRate)} of seeds, need ${pct(bands.greedyMinWinRate)}-${pct(bands.greedyMaxWinRate)}`
+            );
+        }
+        if (greedy.earliestWinDay !== null && greedy.earliestWinDay < bands.greedyEarliestWinDay) {
+            failures.push(
+                `greedy won as early as day ${greedy.earliestWinDay}, need none before day ${bands.greedyEarliestWinDay}`
+            );
+        }
+        // The median run must not be bankrupt: fewer than half the runs may bankrupt
+        // and the median run must finish with credits in hand.
+        if (greedy.bankruptcies * 2 >= greedy.seeds || greedy.medianFinalCredits <= 0) {
+            failures.push(
+                `median greedy run is bankrupt (${greedy.bankruptcies}/${greedy.seeds} bankruptcies, median final ${greedy.medianFinalCredits} cr)`
+            );
+        }
+    }
+    return failures;
+}
+
+function pct(fraction) {
+    return `${Math.round(fraction * 100)}%`;
+}
+
+function formatTable(report) {
+    const rows = [
+        ['policy', 'win rate', 'median win day', 'median final cr', 'bankruptcies', 'rival routes'],
+        ...Object.entries(report.policies).map(([name, s]) => [
+            name,
+            `${pct(s.winRate)} (${s.wins}/${s.seeds})`,
+            s.medianWinDay === null ? '-' : String(s.medianWinDay),
+            String(s.medianFinalCredits),
+            String(s.bankruptcies),
+            String(s.medianRivalRoutes),
+        ]),
+    ];
+    const widths = rows[0].map((_, col) => Math.max(...rows.map((row) => row[col].length)));
+    const lines = rows.map((row) => row.map((cell, col) => cell.padEnd(widths[col])).join('  '));
+    return [
+        `charter: ${report.charter.target} cr by day ${report.charter.days}, ${report.seeds} seeds`,
+        ...lines,
+    ].join('\n');
+}
+
+export function parseArgs(argv) {
+    const options = { seeds: DEFAULT_SEEDS, json: false, check: false };
+    for (let i = 0; i < argv.length; i++) {
+        const arg = argv[i];
+        if (arg === '--json') options.json = true;
+        else if (arg === '--check') options.check = true;
+        else if (arg === '--seeds') options.seeds = Number(argv[++i]);
+        else if (arg.startsWith('--seeds=')) options.seeds = Number(arg.slice('--seeds='.length));
+        else throw new Error(`Unknown argument: ${arg}`);
+    }
+    if (!Number.isInteger(options.seeds) || options.seeds < 1) {
+        throw new Error('--seeds needs a positive integer');
+    }
+    return options;
+}
+
+function main() {
+    let options;
+    try {
+        options = parseArgs(process.argv.slice(2));
+    } catch (error) {
+        console.error(error.message);
+        process.exit(2);
+    }
+
+    const report = simulate({ seeds: options.seeds });
+    const failures = options.check ? checkReport(report) : [];
+
+    if (options.json) {
+        const output = options.check
+            ? { ...report, check: { ok: !failures.length, failures } }
+            : report;
+        console.log(JSON.stringify(output, null, 2));
+    } else {
+        console.log(formatTable(report));
+        if (options.check) {
+            console.log(failures.length ? 'CHECK FAILED' : 'CHECK OK');
+            for (const failure of failures) console.log(`  - ${failure}`);
+        }
+    }
+    process.exit(failures.length ? 1 : 0);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();
