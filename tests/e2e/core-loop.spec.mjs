@@ -41,6 +41,13 @@ test('core loop: seed, build a route, advance time, save and reset', async ({ pa
     await welcome.locator('.start-button').click();
     await expect(welcome).toBeHidden();
 
+    // Centre the map on the starting depot so a route to it has both ends on screen.
+    await page.evaluate(() => {
+        const { starSystemManager, gameState, renderer } = window.__astrolog;
+        const depot = starSystemManager.starSystems.find((s) => gameState.getDepotCount(s.id) > 0);
+        renderer.centerCamera(depot.x, depot.y);
+    });
+
     // Find a system with a profitable route to an existing depot that is also on screen.
     const plan = await page.evaluate(() => {
         const game = window.__astrolog;
@@ -54,16 +61,14 @@ test('core loop: seed, build a route, advance time, save and reset', async ({ pa
         for (const system of starSystemManager.starSystems) {
             const screen = renderer.worldToScreen(system.x, system.y);
             const point = { x: rect.left + screen.x, y: rect.top + screen.y };
-            if (
-                point.x < 10 ||
-                point.y < 10 ||
-                point.x > rect.right - 10 ||
-                point.y > rect.bottom - 10
-            ) {
-                continue;
-            }
+            const onScreen = (p) =>
+                p.x >= 10 && p.y >= 10 && p.x <= rect.right - 10 && p.y <= rect.bottom - 10;
+            if (!onScreen(point)) continue;
             for (const depotId of depotIds) {
                 const depot = starSystemManager.getSystem(depotId);
+                const depotScreen = renderer.worldToScreen(depot.x, depot.y);
+                const toPoint = { x: rect.left + depotScreen.x, y: rect.top + depotScreen.y };
+                if (depotId === system.id || !onScreen(toPoint)) continue;
                 for (const exportGood of system.exports) {
                     const importGood = depot.imports.find((good) => good.id === exportGood.id);
                     if (
@@ -79,6 +84,7 @@ test('core loop: seed, build a route, advance time, save and reset', async ({ pa
                             good: exportGood.id,
                             profit: importGood.price - exportGood.price,
                             point,
+                            toPoint,
                         });
                     }
                 }
@@ -102,15 +108,30 @@ test('core loop: seed, build a route, advance time, save and reset', async ({ pa
     const spareVehicleId = await page.evaluate(
         () => window.__astrolog.vehicleManager.getAvailableVehicles()[0].id
     );
-    await page.locator('#route-from').selectOption(String(plan.from));
-    await page.locator('#route-to').selectOption(String(plan.to));
-    await page.locator('#route-good').selectOption(plan.good);
-    await page.locator('#route-vehicle').selectOption(String(spareVehicleId));
-    await page.locator('#btn-create-route').click();
+    // Plan on the map only: origin is already selected, so Plan from here, then click B.
+    await page.locator('#btn-plan-from').click();
+    await expect(page.locator('#route-preview')).toContainText('click the destination');
+    await page.mouse.click(plan.toPoint.x, plan.toPoint.y);
+    const preview = page.locator('#route-preview');
+    await expect(preview).toContainText('days/trip');
+    const netPerDay = await preview.locator('.plan-net-day').first().textContent();
+    expect(parseInt(netPerDay.replace(/\s/g, ''), 10)).toBeGreaterThan(0);
+    expect(await page.evaluate(() => window.__astrolog.renderer.plan?.path.length)).toBeGreaterThan(
+        1
+    );
+    await expect(page.locator('#btn-plan-create')).toBeEnabled();
+    await preview.scrollIntoViewIfNeeded();
+    const box = await preview.boundingBox();
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height).toBeLessThanOrEqual(720);
+    await page.screenshot({ path: resolve(screenshots, 'ux-planner-1280.png') });
+    await page.locator('#btn-plan-create').click();
     await expect(page.locator('#route-count')).toHaveText('2');
     await expect(
         page.locator('.toast-success').filter({ hasText: /Route created:/ })
     ).toBeVisible();
+    await expect(preview).toBeHidden();
+    await expect(page.locator('#route-list')).toContainText('Net/day:');
 
     const readStats = () =>
         page.evaluate(() => ({
@@ -201,4 +222,58 @@ test('core loop: seed, build a route, advance time, save and reset', async ({ pa
     expect(pageErrors, `page errors: ${pageErrors.join('; ')}`).toEqual([]);
     expect(failedRequests, `failed requests: ${failedRequests.join('; ')}`).toEqual([]);
     expect(dialogs, `native dialogs: ${dialogs.join('; ')}`).toEqual([]);
+});
+
+test('manual route form inside <details> still creates a route', async ({ page }) => {
+    const dialogs = [];
+    page.on('dialog', (dialog) => {
+        dialogs.push(dialog.message());
+        dialog.dismiss();
+    });
+    await page.clock.install();
+    await page.goto(URL);
+    await page.waitForFunction(
+        () => window.__astrolog?.starSystemManager?.starSystems?.length === 100
+    );
+    await page.locator('#welcome-modal .start-button').click();
+
+    // Give a profitable pair depots at both ends, then use only the dropdowns.
+    const pair = await page.evaluate(() => {
+        const game = window.__astrolog;
+        const { starSystemManager, gameState } = game;
+        for (const from of starSystemManager.starSystems) {
+            for (const to of starSystemManager.starSystems) {
+                if (from.id === to.id || !starSystemManager.findPath(from.id, to.id)) continue;
+                for (const exp of from.exports) {
+                    const imp = to.imports.find((good) => good.id === exp.id);
+                    if (imp && imp.price > exp.price) {
+                        for (const id of [from.id, to.id]) {
+                            if (gameState.getDepotCount(id) === 0) gameState.addDepot(id);
+                        }
+                        game.uiManager.updateAll();
+                        return { from: from.id, to: to.id, good: exp.id };
+                    }
+                }
+            }
+        }
+        return null;
+    });
+    expect(pair, 'expected a profitable pair of systems').not.toBeNull();
+
+    const details = page.locator('#route-form-advanced');
+    await expect(details).not.toHaveJSProperty('open', true);
+    await details.locator('summary').click();
+    await page.locator('#route-from').selectOption(String(pair.from));
+    await page.locator('#route-to').selectOption(String(pair.to));
+    await page.locator('#route-good').selectOption(pair.good);
+    const vehicleId = await page.evaluate(
+        () => window.__astrolog.vehicleManager.getAvailableVehicles()[0].id
+    );
+    await page.locator('#route-vehicle').selectOption(String(vehicleId));
+    await page.locator('#btn-create-route').click();
+    await expect(page.locator('#route-count')).toHaveText('2');
+    await expect(
+        page.locator('.toast-success').filter({ hasText: /Route created:/ })
+    ).toBeVisible();
+    expect(dialogs).toEqual([]);
 });

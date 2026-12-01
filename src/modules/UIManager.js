@@ -2,6 +2,7 @@
 import { BALANCE } from './balance.js';
 import { netPerTrip, routeMargin, tripDays } from './Economy.js';
 import { confirmAction, toast } from './Notify.js';
+import { routeNetPerDay } from './Planner.js';
 
 export class UIManager {
     constructor(
@@ -36,6 +37,11 @@ export class UIManager {
         this.setupCharterListeners();
         this.setupCharterGoalText();
         this.setupPriceText();
+    }
+
+    // The map route planner (RoutePlannerPanel) re-reads live state on every UI refresh.
+    setPlanner(planner) {
+        this.planner = planner;
     }
 
     setCharter(charter) {
@@ -271,6 +277,7 @@ export class UIManager {
         this.updateRouteSelectors();
         this.updateRouteList();
         this.updateVehicleList();
+        this.planner?.refresh();
     }
 
     updateStats() {
@@ -485,6 +492,7 @@ export class UIManager {
                     ${exclusiveBadge}
                     Trip: ${tripLength} day${tripLength === 1 ? '' : 's'}<br>
                     <span class="${profitClass}">Net/trip: ${net}cr</span> (after fuel)<br>
+                    <span class="${profitClass}">Net/day: ${routeNetPerDay(route, vehicle)} cr</span><br>
                     <span class="${profitClass}">Margin: ${marginText}</span><br>
                     <button type="button" data-close-route="${route.id}">Close</button>
                 </div>

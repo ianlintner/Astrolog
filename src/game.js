@@ -6,6 +6,7 @@ import { RouteManager } from './modules/Route.js';
 import { Renderer } from './modules/Renderer.js';
 import { InputHandler } from './modules/InputHandler.js';
 import { UIManager } from './modules/UIManager.js';
+import { RoutePlannerPanel } from './modules/RoutePlannerPanel.js';
 import { AICompetitorManager } from './modules/AICompetitor.js';
 import { SaveManager } from './modules/SaveManager.js';
 import { Random, seedFromSearch } from './modules/Random.js';
@@ -109,6 +110,20 @@ class Game {
             () => this.keepTrading()
         );
 
+        this.routePlanner = new RoutePlannerPanel({
+            ctx: {
+                starSystemManager: this.starSystemManager,
+                gameState: this.gameState,
+                vehicleManager: this.vehicleManager,
+                routeManager: this.routeManager,
+                marketPressure: this.marketPressure,
+            },
+            renderer: this.renderer,
+            getSelected: () => this.uiManager.selectedSystem,
+            onChange: () => this.uiManager.updateAll(),
+        });
+        this.uiManager.setPlanner(this.routePlanner);
+
         // Initialize input handler
         this.inputHandler = new InputHandler(this.canvas, this.renderer, (system) =>
             this.onSystemSelect(system)
@@ -179,6 +194,8 @@ class Game {
     }
 
     onSystemSelect(system) {
+        // While planning a route, the next click picks the destination, not a selection.
+        if (this.routePlanner.handleSystemClick(system)) return;
         this.renderer.setSelectedSystem(system);
         this.uiManager.setSelectedSystem(system);
     }
