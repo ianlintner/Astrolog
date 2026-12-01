@@ -66,7 +66,7 @@ test('charter win: reaching the target shows the result overlay and captures 128
     const saved = await page.evaluate(() =>
         JSON.parse(localStorage.getItem('space-logistics-tycoon-save'))
     );
-    expect(saved.version).toBe(4);
+    expect(saved.version).toBe(5);
     expect(saved.charter.status).toBe('won');
     expect(
         await page.evaluate(() => JSON.parse(localStorage.getItem('astrolog-best')).credits)

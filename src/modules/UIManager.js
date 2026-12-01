@@ -48,6 +48,40 @@ export class UIManager {
         this.planner = planner;
     }
 
+    // The onboarding state and its panel are owned by Game; UIManager only wires
+    // gameplay actions to state transitions and refreshes the panel on UI updates.
+    setOnboarding(onboarding, panel) {
+        this.onboarding = onboarding;
+        this.onboardingPanel = panel;
+        this.refreshOnboardingPanel();
+    }
+
+    notifyOnboarding(event, payload = {}) {
+        const completed = this.onboarding?.observe(event, payload) ?? [];
+        for (const { label } of completed) toast(`${label} complete!`, 'success');
+        return completed;
+    }
+
+    refreshOnboardingPanel() {
+        if (!this.onboardingPanel || !this.onboarding) return;
+        this.onboardingPanel.render(this.onboarding.state, {
+            target: BALANCE.charterTarget,
+            days: BALANCE.charterDays,
+            credits: this.gameState.credits,
+            day: this.gameState.day,
+        });
+    }
+
+    // Short CSS pulse on the credits readout when a delivery pays out.
+    pulseCredits() {
+        const credits = document.getElementById('credits');
+        if (!credits) return;
+        credits.classList.remove('credits-pulse');
+        void credits.offsetWidth;
+        credits.classList.add('credits-pulse');
+        setTimeout(() => credits.classList.remove('credits-pulse'), 600);
+    }
+
     // The best-trades panel is a focused module; UIManager only wires refresh calls.
     setBestTradesPanel(panel) {
         this.bestTradesPanel = panel;
@@ -211,6 +245,7 @@ export class UIManager {
 
         this.gameState.addDepot(this.selectedSystem.id);
         toast(`Depot purchased at ${this.selectedSystem.name}.`, 'success');
+        this.notifyOnboarding('depot', { depotCount: this.gameState.getTotalDepots() });
         this.updateAll();
     }
 
@@ -237,6 +272,7 @@ export class UIManager {
 
         const vehicle = this.vehicleManager.createVehicle();
         toast(`Transport purchased: ${vehicle.name} is now Idle.`, 'success');
+        this.notifyOnboarding('freighter', { vehicleCount: this.vehicleManager.getCount() });
         this.updateAll();
     }
 
@@ -277,6 +313,7 @@ export class UIManager {
         const to = this.starSystemManager.getSystem(toId)?.name ?? toId;
         const good = this.gameState.getGoodByName(goodId)?.name ?? goodId;
         toast(`Route created: ${from} → ${to} (${good})`, 'success');
+        this.notifyOnboarding('route', { routeId: result.route.id });
         this.updateAll();
     }
 
@@ -321,6 +358,7 @@ export class UIManager {
     }
 
     updateCharter() {
+        this.refreshOnboardingPanel();
         const text = document.getElementById('charter-progress-text');
         const fill = document.getElementById('charter-bar-fill');
         if (!text || !fill) return;

@@ -10,6 +10,9 @@ export class RouteManager {
         this.marketPressure = marketPressure;
         this.aiCompetitorManager = null; // wired by Game once the AI manager exists
         this.routes = [];
+        // Per-day delivery events for the UI ({ routeId, to, earned, fuel }).
+        // Purely observational: sim.mjs never reads it and no number depends on it.
+        this.lastDeliveries = [];
     }
 
     createRoute(fromId, toId, goodId, vehicleId) {
@@ -110,6 +113,7 @@ export class RouteManager {
 
     processRoutes() {
         let totalEarned = 0;
+        this.lastDeliveries = [];
 
         this.routes.forEach((route) => {
             if (route.active) {
@@ -129,8 +133,15 @@ export class RouteManager {
                     const earned = deliveryProfit(route, vehicle, warehouseBonus);
                     this.gameState.earn(earned);
                     // Fuel is a per-trip running cost and may overdraw credits.
-                    this.gameState.chargeRunningCost(fuelCost(route.path));
+                    const fuel = fuelCost(route.path);
+                    this.gameState.chargeRunningCost(fuel);
                     totalEarned += earned;
+                    this.lastDeliveries.push({
+                        routeId: route.id,
+                        to: route.to,
+                        earned,
+                        fuel,
+                    });
                 }
             }
         });
