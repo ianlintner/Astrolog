@@ -124,6 +124,36 @@
                 background: #002200;
             }
 
+            #route-preview {
+                border: 1px solid #0ff;
+                padding: 6px;
+                margin: 10px 0;
+                background: #001a1a;
+                font-size: 11px;
+            }
+
+            .plan-options {
+                width: 100%;
+                border-collapse: collapse;
+                margin: 4px 0;
+            }
+
+            .plan-options th,
+            .plan-options td {
+                text-align: left;
+                padding: 2px 4px;
+            }
+
+            .plan-reason {
+                color: #f80;
+            }
+
+            #route-form-advanced summary {
+                cursor: pointer;
+                color: #0f0;
+                margin: 8px 0;
+            }
+
             .clearfix::after {
                 content: '';
                 display: table;
@@ -424,6 +454,10 @@
                     <p>Click on a star system to select it</p>
                 </div>
 
+                <button id="btn-plan-from" title="Pick a destination on the map next">
+                    Plan route from here
+                </button>
+
                 <h2>Actions</h2>
                 <button id="btn-buy-depot" title="Cost: 4 000 credits">
                     Buy Depot (<span data-price="depotCost">4 000</span>cr)
@@ -438,20 +472,24 @@
                     Buy Port Slot (<span data-price="portSlotCost">30 000</span>cr)
                 </button>
 
-                <h3>Create Route</h3>
-                <select id="route-from">
-                    <option value="">From System...</option>
-                </select>
-                <select id="route-to">
-                    <option value="">To System...</option>
-                </select>
-                <select id="route-good">
-                    <option value="">Select Good...</option>
-                </select>
-                <select id="route-vehicle">
-                    <option value="">Select Vehicle...</option>
-                </select>
-                <button id="btn-create-route">Create Route</button>
+                <div id="route-preview" style="display: none"></div>
+
+                <details id="route-form-advanced">
+                    <summary>Manual route form</summary>
+                    <select id="route-from">
+                        <option value="">From System...</option>
+                    </select>
+                    <select id="route-to">
+                        <option value="">To System...</option>
+                    </select>
+                    <select id="route-good">
+                        <option value="">Select Good...</option>
+                    </select>
+                    <select id="route-vehicle">
+                        <option value="">Select Vehicle...</option>
+                    </select>
+                    <button id="btn-create-route">Create Route</button>
+                </details>
 
                 <h3>Trade Rights Management</h3>
                 <p style="font-size: 10px; color: #888; margin-bottom: 5px">

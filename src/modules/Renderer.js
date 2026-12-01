@@ -25,10 +25,16 @@ export class Renderer {
         };
 
         this.selectedSystem = null;
+        this.plan = null;
     }
 
     setSelectedSystem(system) {
         this.selectedSystem = system;
+    }
+
+    // Route being planned: { path: [systemId...], from, to } or null.
+    setPlan(plan) {
+        this.plan = plan;
     }
 
     centerCamera(centerX, centerY) {
@@ -85,6 +91,7 @@ export class Renderer {
         this.renderActiveRoutes(ctx);
         this.renderAIRoutes(ctx);
         this.renderStarSystems(ctx);
+        this.renderPlan(ctx);
 
         ctx.restore();
 
@@ -245,6 +252,33 @@ export class Renderer {
                 ctx.fillText(system.name, system.x, system.y - 12);
             }
         });
+    }
+
+    // Highlighted A -> B path with a yellow ring on A and a magenta ring on B.
+    renderPlan(ctx) {
+        if (!this.plan) return;
+        const systems = this.starSystemManager.starSystems;
+        ctx.strokeStyle = '#0ff';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        this.plan.path.forEach((id, i) => {
+            const sys = systems[id];
+            if (i === 0) ctx.moveTo(sys.x, sys.y);
+            else ctx.lineTo(sys.x, sys.y);
+        });
+        ctx.stroke();
+
+        const rings = [
+            [this.plan.from, '#ff0'],
+            [this.plan.to, '#f0f'],
+        ];
+        for (const [id, color] of rings) {
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(systems[id].x, systems[id].y, 14, 0, Math.PI * 2);
+            ctx.stroke();
+        }
     }
 
     renderInstructions(ctx) {

@@ -20,6 +20,14 @@ function portsUsed(routes, systemId) {
     return routes.filter((r) => r.from === systemId || r.to === systemId).length;
 }
 
+// Net credits per day for one route: the per-route term the planner ranks by, so
+// the route list and the preview always agree.
+export function routeNetPerDay(route, vehicle, warehouseBonus = 0) {
+    return Math.floor(
+        netPerTrip(route, vehicle, warehouseBonus) * tripProgress(route.path, vehicle.speed)
+    );
+}
+
 // Goods `from` exports that `to` imports for more than they cost, as ranked options.
 function buildOptions(ctx, from, to, path, vehicle) {
     const warehouseBonus =
@@ -42,15 +50,14 @@ function buildOptions(ctx, from, to, path, vehicle) {
             effectiveProfit: margin,
             path,
         };
-        const perTrip = netPerTrip(route, vehicle, warehouseBonus);
         options.push({
             good: exp.id,
             goodName: exp.name,
             buy: exp.price,
             sell: imp.price,
             margin,
-            netPerTrip: perTrip,
-            netPerDay: Math.floor(perTrip * tripProgress(path, vehicle.speed)),
+            netPerTrip: netPerTrip(route, vehicle, warehouseBonus),
+            netPerDay: routeNetPerDay(route, vehicle, warehouseBonus),
         });
     }
     // Ties fall back to good id so the order is deterministic.
