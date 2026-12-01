@@ -1,9 +1,10 @@
 // InputHandler.js - Mouse and keyboard input handling
 export class InputHandler {
-    constructor(canvas, renderer, onSystemSelect) {
+    constructor(canvas, renderer, onSystemSelect, onSystemHover) {
         this.canvas = canvas;
         this.renderer = renderer;
         this.onSystemSelect = onSystemSelect;
+        this.onSystemHover = onSystemHover;
 
         this.isDragging = false;
         this.dragStart = { x: 0, y: 0 };
@@ -15,6 +16,7 @@ export class InputHandler {
         this.canvas.addEventListener('mousedown', (e) => this.onMouseDown(e));
         this.canvas.addEventListener('mousemove', (e) => this.onMouseMove(e));
         this.canvas.addEventListener('mouseup', (e) => this.onMouseUp(e));
+        this.canvas.addEventListener('mouseleave', (e) => this.onMouseLeave(e));
         this.canvas.addEventListener('wheel', (e) => this.onWheel(e));
     }
 
@@ -31,6 +33,7 @@ export class InputHandler {
         } else {
             this.isDragging = true;
             this.dragStart = { x: e.clientX, y: e.clientY };
+            this.onSystemHover?.(null, e.clientX, e.clientY);
         }
     }
 
@@ -40,11 +43,25 @@ export class InputHandler {
             const dy = e.clientY - this.dragStart.y;
             this.renderer.panCamera(dx, dy);
             this.dragStart = { x: e.clientX, y: e.clientY };
+            this.onSystemHover?.(null, e.clientX, e.clientY);
+            return;
         }
+
+        const rect = this.canvas.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+        const world = this.renderer.screenToWorld(x, y);
+        const system = this.renderer.findSystemAtPosition(world.x, world.y);
+        this.onSystemHover?.(system, e.clientX, e.clientY);
     }
 
     onMouseUp() {
         this.isDragging = false;
+    }
+
+    onMouseLeave(e) {
+        this.isDragging = false;
+        this.onSystemHover?.(null, e.clientX, e.clientY);
     }
 
     onWheel(e) {

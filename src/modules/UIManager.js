@@ -3,6 +3,8 @@ import { BALANCE } from './balance.js';
 import { netPerTrip, routeMargin, tripDays } from './Economy.js';
 import { confirmAction, toast } from './Notify.js';
 import { routeNetPerDay } from './Planner.js';
+import { DayCache } from './DayCache.js';
+import { hoverDetails, hoverHtml } from './HoverTooltip.js';
 
 export class UIManager {
     constructor(
@@ -25,6 +27,8 @@ export class UIManager {
 
         this.selectedSystem = null;
         this.tooltip = document.getElementById('tooltip');
+        this.tooltipCache = new DayCache();
+        this.bestTradesPanel = null;
 
         this.saveManager = null;
         this.saveCallback = null;
@@ -42,6 +46,11 @@ export class UIManager {
     // The map route planner (RoutePlannerPanel) re-reads live state on every UI refresh.
     setPlanner(planner) {
         this.planner = planner;
+    }
+
+    // The best-trades panel is a focused module; UIManager only wires refresh calls.
+    setBestTradesPanel(panel) {
+        this.bestTradesPanel = panel;
     }
 
     setCharter(charter) {
@@ -272,6 +281,10 @@ export class UIManager {
     }
 
     updateAll() {
+        // State-changing actions invalidate both trade searches; day changes are
+        // handled by DayCache itself. updateSelectedSystemUI() then refreshes rows.
+        this.bestTradesPanel?.invalidate();
+        this.tooltipCache.clear();
         this.updateStats();
         this.updateSelectedSystemUI();
         this.updateRouteSelectors();
@@ -382,6 +395,7 @@ export class UIManager {
         const container = document.getElementById('selected-system');
         if (!this.selectedSystem) {
             container.innerHTML = '<p>Click on a star system to select it</p>';
+            this.bestTradesPanel?.clear();
             return;
         }
 
@@ -433,6 +447,7 @@ export class UIManager {
         });
 
         container.innerHTML = html;
+        this.bestTradesPanel?.refresh();
     }
 
     updateRouteSelectors() {
@@ -528,20 +543,33 @@ export class UIManager {
     }
 
     showTooltip(system, x, y) {
-        const depots = this.gameState.getDepotCount(system.id);
-        const warehouses = this.gameState.getWarehouseCount(system.id);
-
-        this.tooltip.innerHTML = `
-            <strong>${system.name}</strong><br>
-            Pop: ${system.population}M<br>
-            Depots: ${depots}<br>
-            Warehouses: ${warehouses}<br>
-            Exports: ${system.exports.map((g) => g.name).join(', ')}<br>
-            Imports: ${system.imports.map((g) => g.name).join(', ')}
-        `;
-        this.tooltip.style.left = x + 15 + 'px';
-        this.tooltip.style.top = y + 15 + 'px';
+        if (!system) {
+            this.hideTooltip();
+            return;
+        }
+        const ctx = {
+            starSystemManager: this.starSystemManager,
+            gameState: this.gameState,
+            vehicleManager: this.vehicleManager,
+            routeManager: this.routeManager,
+            marketPressure: this.marketPressure,
+        };
+        const details = hoverDetails(ctx, system, this.gameState.day, this.tooltipCache);
+        this.tooltip.innerHTML = hoverHtml(details);
         this.tooltip.style.display = 'block';
+
+        // Tooltip is absolutely positioned inside #canvas-container: clamp to it.
+        const rect = document.getElementById('canvas-container').getBoundingClientRect();
+        const left = Math.min(
+            Math.max(x - rect.left + 15, 0),
+            Math.max(0, rect.width - this.tooltip.offsetWidth)
+        );
+        const top = Math.min(
+            Math.max(y - rect.top + 15, 0),
+            Math.max(0, rect.height - this.tooltip.offsetHeight)
+        );
+        this.tooltip.style.left = left + 'px';
+        this.tooltip.style.top = top + 'px';
     }
 
     hideTooltip() {

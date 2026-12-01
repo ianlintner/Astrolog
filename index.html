@@ -148,6 +148,45 @@
                 color: #f80;
             }
 
+            #best-trades {
+                font-size: 11px;
+                margin-top: 8px;
+            }
+
+            #best-trades h3 {
+                margin: 8px 0 4px;
+                font-size: 12px;
+                color: #0ff;
+            }
+
+            .best-trade-row {
+                padding: 3px 2px;
+                border-bottom: 1px solid #003300;
+            }
+
+            .best-trade-row.blocked {
+                color: #777;
+            }
+
+            .best-trade-reason {
+                color: #f80;
+            }
+
+            .best-trades-empty {
+                color: #888;
+                font-size: 11px;
+            }
+
+            .best-trade-row button {
+                padding: 2px 6px;
+                margin-left: 6px;
+            }
+
+            .best-trade-row button:disabled {
+                color: #666;
+                border-color: #444;
+            }
+
             #route-form-advanced summary {
                 cursor: pointer;
                 color: #0f0;
@@ -453,6 +492,7 @@
                 <div id="selected-system">
                     <p>Click on a star system to select it</p>
                 </div>
+                <div id="best-trades"></div>
 
                 <button id="btn-plan-from" title="Pick a destination on the map next">
                     Plan route from here
