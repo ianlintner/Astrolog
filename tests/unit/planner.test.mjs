@@ -1,0 +1,280 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createWorld } from '../../scripts/sim.mjs';
+import { fuelCost, netPerTrip, tripDays } from '../../src/modules/Economy.js';
+import { bestTradesFrom, previewRoute } from '../../src/modules/Planner.js';
+
+const SEED = 7;
+
+// A fresh seeded world with no routes and every freighter idle.
+function freshWorld(seed = SEED) {
+    const world = createWorld(seed);
+    for (const route of world.routeManager.getActiveRoutes()) {
+        world.routeManager.closeRoute(route.id);
+    }
+    world.marketPressure.refresh();
+    return world;
+}
+
+function profitableGoods(from, to) {
+    return from.exports.filter((e) => {
+        const imp = to.imports.find((i) => i.id === e.id);
+        return imp && imp.price > e.price;
+    });
+}
+
+// First connected pair satisfying `accept`, scanning in a fixed order.
+function findPair(world, accept = () => true) {
+    const { starSystemManager } = world;
+    for (const from of starSystemManager.starSystems) {
+        for (const to of starSystemManager.starSystems) {
+            if (from.id === to.id) continue;
+            const path = starSystemManager.findPath(from.id, to.id);
+            if (path && accept(from, to, path)) return { from, to, path };
+        }
+    }
+    throw new Error('no matching pair in seeded world');
+}
+
+function giveDepots(world, ...ids) {
+    for (const id of ids) world.gameState.addDepot(id);
+}
+
+test('options[0] equals what the game computes for the created route', () => {
+    const world = freshWorld();
+    const { from, to } = findPair(world, (f, t) => profitableGoods(f, t).length > 0);
+    giveDepots(world, from.id, to.id);
+    world.gameState.addWarehouse(from.id);
+
+    const vehicle = world.vehicleManager.getAvailableVehicles()[0];
+    const preview = previewRoute(world, from.id, to.id);
+    assert.equal(preview.ok, true);
+    assert.equal(preview.reason, null);
+    const best = preview.options[0];
+
+    const created = world.routeManager.createRoute(from.id, to.id, best.good, vehicle.id);
+    assert.equal(created.success, true);
+    const route = created.route;
+    // One route on a lane is unpressured, so the fresh margin is the preview margin.
+    route.effectiveProfit = world.marketPressure.margin(route);
+    assert.equal(best.margin, route.effectiveProfit);
+    assert.equal(best.buy, route.buyPrice);
+    assert.equal(best.sell, route.sellPrice);
+    assert.deepEqual(preview.path, route.path);
+    assert.equal(preview.tripDays, route.tripDays);
+    assert.equal(preview.tripDays, tripDays(route.path));
+    assert.equal(preview.fuel, fuelCost(route.path));
+    assert.equal(preview.hops, route.path.length - 1);
+    assert.equal(best.netPerTrip, netPerTrip(route, vehicle, 0.1));
+    assert.equal(best.netPerDay, Math.floor(best.netPerTrip / route.tripDays));
+});
+
+test('margin follows market pressure when present and base profit when absent', () => {
+    const world = freshWorld();
+    const { from, to } = findPair(world, (f, t) => profitableGoods(f, t).length > 0);
+    const good = profitableGoods(from, to)[0];
+    const base = to.imports.find((i) => i.id === good.id).price - good.price;
+
+    const withPressure = previewRoute(world, from.id, to.id).options.find(
+        (o) => o.good === good.id
+    );
+    assert.equal(
+        withPressure.margin,
+        world.marketPressure.margin({ from: from.id, to: to.id, good: good.id, profit: base })
+    );
+
+    const bare = { ...world, marketPressure: null };
+    const without = previewRoute(bare, from.id, to.id).options.find((o) => o.good === good.id);
+    assert.equal(without.margin, base);
+
+    // A stub pressure proves the planner defers to it.
+    const stub = { ...world, marketPressure: { margin: () => 1 } };
+    assert.equal(
+        previewRoute(stub, from.id, to.id).options.find((o) => o.good === good.id).margin,
+        1
+    );
+});
+
+test('options are one per profitable good and sorted by netPerDay', () => {
+    const world = freshWorld();
+    const { from, to } = findPair(world, (f, t) => profitableGoods(f, t).length >= 2);
+    const preview = previewRoute(world, from.id, to.id);
+    assert.equal(preview.options.length, profitableGoods(from, to).length);
+    assert.equal(new Set(preview.options.map((o) => o.good)).size, preview.options.length);
+    for (let i = 1; i < preview.options.length; i++) {
+        assert.ok(preview.options[i - 1].netPerDay >= preview.options[i].netPerDay);
+    }
+    for (const o of preview.options) assert.ok(o.sell > o.buy);
+});
+
+test('every reason branch is reported, in order, with numbers kept when computable', () => {
+    const world = freshWorld();
+    const { starSystemManager, gameState, routeManager, vehicleManager } = world;
+    const { from, to } = findPair(world, (f, t) => profitableGoods(f, t).length > 0);
+
+    // 1. same system
+    const same = previewRoute(world, from.id, from.id);
+    assert.equal(same.ok, false);
+    assert.match(same.reason, /must be different/);
+    assert.equal(same.options.length, 0);
+
+    // 2. no path: an isolated system with no hyperlanes
+    const isolatedId = starSystemManager.starSystems.length;
+    starSystemManager.starSystems.push({
+        id: isolatedId,
+        name: 'Nowhere',
+        x: 0,
+        y: 0,
+        exports: [],
+        imports: [],
+    });
+    gameState.initializeSystem(isolatedId);
+    const noPath = previewRoute(world, from.id, isolatedId);
+    assert.equal(noPath.ok, false);
+    assert.match(noPath.reason, /No hyperlane path/);
+    assert.equal(noPath.path, null);
+
+    // unknown system
+    assert.match(previewRoute(world, from.id, 99999).reason, /Unknown/);
+
+    // 3. no profitable good (adjacent path exists, but nothing to trade)
+    const dud = findPair(world, (f, t) => profitableGoods(f, t).length === 0);
+    const noGood = previewRoute(world, dud.from.id, dud.to.id);
+    assert.equal(noGood.ok, false);
+    assert.match(noGood.reason, /No profitable good/);
+    assert.equal(noGood.options.length, 0);
+    assert.equal(noGood.tripDays, tripDays(noGood.path));
+
+    // 4. missing depot names both systems, then just the missing one
+    const noDepots = previewRoute(world, from.id, to.id);
+    assert.equal(noDepots.ok, false);
+    assert.ok(noDepots.reason.includes(from.name) && noDepots.reason.includes(to.name));
+    assert.match(noDepots.reason, /depot/i);
+    assert.ok(noDepots.options.length > 0, 'numbers survive a blocked preview');
+    assert.equal(noDepots.fuel, fuelCost(noDepots.path));
+
+    giveDepots(world, from.id);
+    const oneDepot = previewRoute(world, from.id, to.id);
+    assert.ok(oneDepot.reason.includes(to.name));
+    assert.ok(!oneDepot.reason.includes(from.name));
+    giveDepots(world, to.id);
+
+    // 5. port slots full, naming the system
+    for (let i = 0; i < gameState.getPortSlots(from.id); i++) {
+        routeManager.routes.push({ id: 900 + i, active: true, from: from.id, to: isolatedId });
+    }
+    const full = previewRoute(world, from.id, to.id);
+    assert.equal(full.ok, false);
+    assert.match(full.reason, /Port slots full/);
+    assert.ok(full.reason.includes(from.name));
+    assert.ok(full.options.length > 0);
+
+    // closed routes free their slot
+    for (const r of routeManager.routes.filter((r) => r.id >= 900)) r.active = false;
+    assert.equal(previewRoute(world, from.id, to.id).ok, true);
+
+    // 6. no idle freighter
+    for (const v of vehicleManager.vehicles) v.assignedRoute = 0;
+    const busy = previewRoute(world, from.id, to.id);
+    assert.equal(busy.ok, false);
+    assert.match(busy.reason, /No idle freighter/);
+    assert.ok(busy.options.length > 0);
+
+    // an explicit idle vehicle overrides the fleet check
+    const explicit = previewRoute(world, from.id, to.id, {
+        vehicle: { capacity: 100, speed: 1, assignedRoute: null },
+    });
+    assert.equal(explicit.ok, true);
+});
+
+test('rule order: depot is reported before port slots and freighters', () => {
+    const world = freshWorld();
+    const { from, to } = findPair(world, (f, t) => profitableGoods(f, t).length > 0);
+    for (let i = 0; i < 2; i++) {
+        world.routeManager.routes.push({ id: 900 + i, active: true, from: from.id, to: to.id });
+    }
+    for (const v of world.vehicleManager.vehicles) v.assignedRoute = 0;
+    assert.match(previewRoute(world, from.id, to.id).reason, /depot/i);
+    giveDepots(world, from.id, to.id);
+    assert.match(previewRoute(world, from.id, to.id).reason, /Port slots full/);
+});
+
+test('a stand-in freighter prices the trip when none is idle', () => {
+    const world = freshWorld();
+    const { from, to } = findPair(world, (f, t) => profitableGoods(f, t).length > 0);
+    const idle = previewRoute(world, from.id, to.id).options[0];
+    for (const v of world.vehicleManager.vehicles) v.assignedRoute = 0;
+    const standIn = previewRoute(world, from.id, to.id).options[0];
+    assert.deepEqual(standIn, idle);
+});
+
+test('bestTradesFrom: at most limit, reachable only, sorted, with blocked reasons', () => {
+    const world = freshWorld();
+    const { starSystemManager } = world;
+    const source = findPair(world, (f, t) => profitableGoods(f, t).length > 0).from.id;
+    const trades = bestTradesFrom(world, source, { limit: 5 });
+    assert.ok(trades.length > 0 && trades.length <= 5);
+    for (const t of trades) {
+        assert.equal(t.from, source);
+        assert.notEqual(t.to, source);
+        assert.deepEqual(t.path, starSystemManager.findPath(source, t.to));
+        assert.ok(t.good !== undefined && t.netPerDay !== undefined);
+        assert.equal(t.options, undefined);
+        // Flattened to the best option of the matching preview.
+        const full = previewRoute(world, source, t.to);
+        assert.equal(t.netPerDay, full.options[0].netPerDay);
+        assert.equal(t.good, full.options[0].good);
+        assert.equal(t.ok, full.ok);
+        assert.equal(t.reason, full.reason);
+    }
+    for (let i = 1; i < trades.length; i++) {
+        assert.ok(trades[i - 1].netPerDay >= trades[i].netPerDay);
+    }
+    // No depots yet, so the blocked reason is exposed to the UI.
+    assert.ok(trades.some((t) => t.ok === false && /depot/i.test(t.reason)));
+    assert.equal(bestTradesFrom(world, source).length, 3);
+    assert.equal(bestTradesFrom(world, source, { limit: 0 }).length, 0);
+});
+
+test('bestTradesFrom never offers an unreachable system', () => {
+    const world = freshWorld();
+    const { starSystemManager, gameState } = world;
+    const isolatedId = starSystemManager.starSystems.length;
+    starSystemManager.starSystems.push({
+        id: isolatedId,
+        name: 'Nowhere',
+        x: 0,
+        y: 0,
+        exports: [],
+        imports: [{ id: 'x', name: 'X', price: 999 }],
+    });
+    gameState.initializeSystem(isolatedId);
+    for (const system of starSystemManager.starSystems.slice(0, -1)) {
+        assert.ok(
+            !bestTradesFrom(world, system.id, { limit: 1000 }).some((t) => t.to === isolatedId)
+        );
+    }
+    assert.deepEqual(bestTradesFrom(world, isolatedId, { limit: 10 }), []);
+    assert.deepEqual(bestTradesFrom(world, 99999), []);
+});
+
+test('bestTradesFrom is deterministic for a seed', () => {
+    const a = createWorld(11);
+    const b = createWorld(11);
+    for (const id of [0, 17, 42, 99]) {
+        assert.deepEqual(
+            bestTradesFrom(a, id, { limit: 10 }),
+            bestTradesFrom(b, id, { limit: 10 })
+        );
+    }
+});
+
+test('bestTradesFrom on a 100-system world finishes in under 50 ms', () => {
+    const world = freshWorld();
+    assert.equal(world.starSystemManager.starSystems.length, 100);
+    bestTradesFrom(world, 0); // warm up the JIT
+    const start = performance.now();
+    bestTradesFrom(world, 50, { limit: 3 });
+    const elapsed = performance.now() - start;
+    assert.ok(elapsed < 50, `took ${elapsed.toFixed(2)} ms`);
+});
