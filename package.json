@@ -9,8 +9,10 @@
         "lint:fix": "eslint src/**/*.js --fix",
         "format": "prettier --write \"*.{js,mjs,html,md,json}\" \"scripts/**/*.mjs\" \"tests/**/*.mjs\" \"src/**/*.js\"",
         "format:check": "prettier --check \"*.{js,mjs,html,md,json}\" \"scripts/**/*.mjs\" \"tests/**/*.mjs\" \"src/**/*.js\"",
-        "test": "npm run lint && npm run format:check && npm run test:unit",
+        "test": "npm run lint && npm run format:check && npm run test:unit && npm run sim:check",
         "test:unit": "node --test tests/unit",
+        "sim": "node scripts/sim.mjs",
+        "sim:check": "node scripts/sim.mjs --seeds 20 --check",
         "test:smoke": "playwright test",
         "validate": "npm test"
     },

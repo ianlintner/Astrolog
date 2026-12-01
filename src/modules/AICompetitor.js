@@ -32,10 +32,13 @@ export class AICompetitorManager {
     }
 
     createAIPlayer(name, difficulty = 'medium') {
+        // Starting capital scales with BALANCE.aiStartingCredits so rivals can always
+        // afford their first freighter at whatever price the economy sets.
+        const startingCredits = (scale) => Math.round(BALANCE.aiStartingCredits * scale);
         const difficultySettings = {
-            easy: { startingCredits: 8000, aggression: 0.3, efficiency: 0.6 },
-            medium: { startingCredits: 10000, aggression: 0.5, efficiency: 0.8 },
-            hard: { startingCredits: 12000, aggression: 0.7, efficiency: 0.9 },
+            easy: { startingCredits: startingCredits(0.8), aggression: 0.3, efficiency: 0.6 },
+            medium: { startingCredits: startingCredits(1), aggression: 0.5, efficiency: 0.8 },
+            hard: { startingCredits: startingCredits(1.2), aggression: 0.7, efficiency: 0.9 },
         };
 
         const settings = difficultySettings[difficulty] || difficultySettings.medium;

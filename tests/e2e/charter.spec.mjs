@@ -29,7 +29,9 @@ function watchErrors(page) {
 // Read the target from the HUD so the fixture stays valid when AS-PLAY:5 retunes it.
 async function charterTarget(page) {
     const text = await page.locator('#charter-progress-text').textContent();
-    return Number(text.split('/')[1].replace(/[^\d]/g, ''));
+    // "10 000 / 1 500 000 cr · Day 1 / 120": the target is what sits before " cr".
+    const target = text.split('/')[1].split('cr')[0];
+    return Number(target.replace(/[^\d]/g, ''));
 }
 
 test('charter win: reaching the target shows the result overlay and captures 1280x720', async ({
@@ -42,7 +44,7 @@ test('charter win: reaching the target shows the result overlay and captures 128
     const target = await charterTarget(page);
     await page.evaluate((value) => {
         window.__astrolog.gameState.credits = value;
-    }, target + 1000);
+    }, target + 100000); // headroom over one day of upkeep
 
     await page.clock.runFor(5000); // one 5-second day
     const overlay = page.locator('#charter-overlay');
@@ -131,7 +133,7 @@ test('keep trading continues the sandbox with a won charter', async ({ page }) =
     const target = await charterTarget(page);
     await page.evaluate((value) => {
         window.__astrolog.gameState.credits = value;
-    }, target + 1000);
+    }, target + 100000); // headroom over one day of upkeep
     await page.clock.runFor(5000);
 
     await expect(page.locator('#charter-overlay')).toBeVisible();

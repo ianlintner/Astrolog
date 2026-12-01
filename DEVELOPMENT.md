@@ -61,16 +61,18 @@ git push origin feature/your-feature
 
 ## Available NPM Scripts
 
-| Command                | Description                       |
-| ---------------------- | --------------------------------- |
-| `npm run lint`         | Check code with ESLint            |
-| `npm run lint:fix`     | Auto-fix ESLint issues            |
-| `npm run format`       | Format code with Prettier         |
-| `npm run format:check` | Check if code is formatted        |
-| `npm test`             | Lint, format check and unit tests |
-| `npm run test:unit`    | Run `node:test` unit tests        |
-| `npm run test:smoke`   | Run Playwright core-loop smoke    |
-| `npm run validate`     | Alias for npm test                |
+| Command                | Description                                     |
+| ---------------------- | ----------------------------------------------- |
+| `npm run lint`         | Check code with ESLint                          |
+| `npm run lint:fix`     | Auto-fix ESLint issues                          |
+| `npm run format`       | Format code with Prettier                       |
+| `npm run format:check` | Check if code is formatted                      |
+| `npm test`             | Lint, format, unit tests, balance sim           |
+| `npm run test:unit`    | Run `node:test` unit tests                      |
+| `npm run sim:check`    | Headless balance sim; fails if out of band      |
+| `npm run sim`          | Print the balance table (`-- --seeds N --json`) |
+| `npm run test:smoke`   | Run Playwright core-loop smoke                  |
+| `npm run validate`     | Alias for npm test                              |
 
 ## Deterministic worlds and tests
 

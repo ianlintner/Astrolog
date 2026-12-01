@@ -277,7 +277,7 @@
                 </p>
                 <p>
                     <span class="highlight">Your charter:</span> reach
-                    <span id="charter-target-text">250,000</span> credits by Day
+                    <span id="charter-target-text">1 500 000</span> credits by Day
                     <span id="charter-days-text">120</span> to win.
                 </p>
                 <ul>
@@ -292,11 +292,14 @@
                 <h3 style="color: #0ff; margin-top: 20px">Quick Start Guide</h3>
                 <p>
                     <strong>1. Expand Your Network:</strong> Click on star systems to select them,
-                    then buy depots (500cr) in systems with good exports/imports.
+                    then buy depots (<span data-price="depotCost">4 000</span>cr) in systems with
+                    good exports/imports.
                 </p>
                 <p>
-                    <strong>2. Add Vehicles:</strong> Buy more transports (2000cr) to run more
-                    routes.
+                    <strong>2. Add Vehicles:</strong> Buy more transports (<span
+                        data-price="vehicleCost"
+                        >240 000</span
+                    >cr) to run more routes.
                 </p>
                 <p>
                     <strong>3. Create Routes:</strong> Use the dropdowns to connect systems with
@@ -304,7 +307,8 @@
                 </p>
                 <p>
                     <strong>4. Compete:</strong> AI corporations are building routes too. Buy
-                    exclusive trade rights (5000cr) to protect your best routes.
+                    exclusive trade rights (<span data-price="exclusiveRightsCost">150 000</span>cr)
+                    to protect your best routes.
                 </p>
 
                 <h3 style="color: #0ff; margin-top: 20px">Controls</h3>
@@ -341,7 +345,7 @@
                 <div id="charter-hud">
                     <div class="stat clearfix">
                         <span class="stat-label">Charter:</span>
-                        <span id="charter-progress-text">10 000 / 250 000 cr · Day 1 / 120</span>
+                        <span id="charter-progress-text">10 000 / 1 500 000 cr · Day 1 / 120</span>
                     </div>
                     <div class="charter-bar"><div id="charter-bar-fill"></div></div>
                 </div>
@@ -365,14 +369,18 @@
                 </div>
 
                 <h2>Actions</h2>
-                <button id="btn-buy-depot" title="Cost: 500 credits">Buy Depot (500cr)</button>
-                <button id="btn-buy-warehouse" title="Cost: 1000 credits">
-                    Buy Warehouse (1000cr)
+                <button id="btn-buy-depot" title="Cost: 4 000 credits">
+                    Buy Depot (<span data-price="depotCost">4 000</span>cr)
                 </button>
-                <button id="btn-buy-vehicle" title="Cost: 2000 credits">
-                    Buy Transport (2000cr)
+                <button id="btn-buy-warehouse" title="Cost: 20 000 credits">
+                    Buy Warehouse (<span data-price="warehouseCost">20 000</span>cr)
                 </button>
-                <button id="btn-buy-slot" title="Cost: 1500 credits">Buy Port Slot (1500cr)</button>
+                <button id="btn-buy-vehicle" title="Cost: 240 000 credits">
+                    Buy Transport (<span data-price="vehicleCost">240 000</span>cr)
+                </button>
+                <button id="btn-buy-slot" title="Cost: 30 000 credits">
+                    Buy Port Slot (<span data-price="portSlotCost">30 000</span>cr)
+                </button>
 
                 <h3>Create Route</h3>
                 <select id="route-from">
@@ -392,12 +400,15 @@
                 <h3>Trade Rights Management</h3>
                 <p style="font-size: 10px; color: #888; margin-bottom: 5px">
                     Purchase exclusive rights to prevent AI competitors from using a route. Costs
-                    5000cr upfront + 100cr/day maintenance.
+                    <span data-price="exclusiveRightsCost">150 000</span>cr upfront +
+                    <span data-price="tradeRightsMaintenancePerDay">2 000</span>cr/day maintenance.
                 </p>
                 <select id="exclusive-route">
                     <option value="">Select Your Route...</option>
                 </select>
-                <button id="btn-buy-exclusive">Buy Exclusive Rights (5000cr)</button>
+                <button id="btn-buy-exclusive">
+                    Buy Exclusive Rights (<span data-price="exclusiveRightsCost">150 000</span>cr)
+                </button>
 
                 <h2>Your Assets</h2>
                 <div class="stat clearfix">

@@ -27,13 +27,13 @@ Space Logistics Tycoon is a strategic management game where you build and operat
 
 #### Infrastructure
 
-- **Depots (500cr)**: Required to establish trade routes in a system
-- **Warehouses (1000cr)**: Increase route profitability by 10% per warehouse
-- **Port Slots (1500cr)**: Expand docking capacity at hyperspace ports
+- **Depots (4,000cr)**: Required to establish trade routes in a system
+- **Warehouses (20,000cr)**: Increase route profitability by 10% per warehouse
+- **Port Slots (30,000cr)**: Expand docking capacity at hyperspace ports
 
 #### Vehicles
 
-- **Transports (2000cr)**: Ships that move goods between systems
+- **Transports (240,000cr)**: Ships that move goods between systems
 - Each vehicle has:
     - Capacity: 100 units
     - Speed: Determines how fast routes complete
@@ -65,7 +65,7 @@ Two AI corporations compete with you for trade dominance:
 - **StarCorp Industries** and **Galactic Express**
 - AI builds depots, buys vehicles, and creates trade routes
 - AI routes shown as dashed lines on the map
-- Purchase **exclusive trade rights** (5000cr + 100cr/day) to lock AI out of your best routes
+- Purchase **exclusive trade rights** (150,000cr + 2,000cr/day) to lock AI out of your best routes
 
 ### Strategy Tips
 
