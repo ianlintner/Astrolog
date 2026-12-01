@@ -1,0 +1,559 @@
+/* Astrolog - green-on-black terminal theme.
+   Tokens live in :root so later look tickets can extend the theme without
+   adding inline styles. 12px is the floor for secondary copy. */
+
+:root {
+    /* Palette */
+    --color-bg: #000;
+    --color-panel: #0a0f0a;
+    --color-raised: #001100;
+    --color-accent-bg: #001a1a;
+    --color-green: #0f0;
+    --color-green-soft: #8f8;
+    --color-cyan: #0ff;
+    --color-amber: #f80;
+    --color-red: #f00;
+    --color-red-soft: #f88;
+    --color-white: #fff;
+    --color-muted: #aaa;
+    --color-dim: #888;
+
+    /* Type scale */
+    --font-mono: 'Courier New', monospace;
+    --font-xs: 12px;
+    --font-sm: 13px;
+    --font-base: 14px;
+    --font-lg: 16px;
+    --font-xl: 20px;
+    --font-display: 22px;
+
+    /* Spacing scale */
+    --space-1: 4px;
+    --space-2: 8px;
+    --space-3: 12px;
+    --space-4: 16px;
+    --space-5: 24px;
+}
+
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+body {
+    font-family: var(--font-mono);
+    font-size: var(--font-base);
+    line-height: 20px;
+    background: var(--color-bg);
+    color: var(--color-green);
+    overflow: hidden;
+}
+
+#game-container {
+    display: flex;
+    width: 100vw;
+    height: 100vh;
+}
+
+#canvas-container {
+    flex: 1;
+    position: relative;
+}
+
+canvas {
+    display: block;
+    background: var(--color-bg);
+}
+
+#ui-panel {
+    width: 350px;
+    background: var(--color-panel);
+    border-left: 2px solid var(--color-green);
+    padding: var(--space-4);
+    overflow-y: auto;
+    font-size: var(--font-base);
+}
+
+.panel-header {
+    margin-bottom: var(--space-3);
+    padding-bottom: var(--space-2);
+    border-bottom: 1px solid #003300;
+}
+
+h1,
+h2,
+h3 {
+    color: var(--color-cyan);
+    margin-bottom: var(--space-2);
+    text-shadow: 0 0 6px rgba(0, 255, 255, 0.5);
+}
+
+h1 {
+    font-size: var(--font-display);
+    letter-spacing: 0.04em;
+}
+
+h2 {
+    font-size: var(--font-lg);
+    margin-top: var(--space-4);
+}
+
+h3 {
+    font-size: var(--font-base);
+    margin-top: var(--space-3);
+}
+
+.panel-subtitle,
+.modal-subtitle {
+    font-size: var(--font-sm);
+    color: var(--color-green-soft);
+}
+
+.panel-subtitle {
+    margin-top: var(--space-1);
+}
+
+.modal-subtitle {
+    margin-bottom: var(--space-4);
+}
+
+.hint,
+.muted-text {
+    font-size: var(--font-xs);
+    line-height: 18px;
+    color: var(--color-dim);
+}
+
+.hint {
+    margin-bottom: var(--space-1);
+}
+
+.stat {
+    margin: var(--space-1) 0;
+    padding: 3px;
+    background: #0a0a0a;
+}
+
+.stat-label {
+    color: var(--color-green);
+}
+
+.stat-value {
+    color: var(--color-white);
+    float: right;
+}
+
+button {
+    background: #003300;
+    color: var(--color-green);
+    border: 1px solid var(--color-green);
+    padding: var(--space-2) var(--space-3);
+    margin: var(--space-1) var(--space-1) var(--space-1) 0;
+    cursor: pointer;
+    font-family: var(--font-mono);
+    font-size: var(--font-sm);
+    transition:
+        background 0.2s,
+        box-shadow 0.2s;
+}
+
+button:hover {
+    background: #005500;
+    box-shadow: 0 0 10px var(--color-green);
+}
+
+button:disabled {
+    background: #111;
+    color: #333;
+    border-color: #333;
+    cursor: not-allowed;
+}
+
+.danger-button {
+    background: #330000;
+    border-color: var(--color-red);
+    color: var(--color-red-soft);
+}
+
+.danger-button:hover {
+    background: #550000;
+    box-shadow: 0 0 10px rgba(255, 0, 0, 0.4);
+}
+
+.route-list,
+.vehicle-list,
+.goods-list {
+    max-height: 200px;
+    overflow-y: auto;
+    margin: var(--space-2) 0;
+    border: 1px solid var(--color-green);
+    padding: var(--space-1);
+    background: #0a0a0a;
+}
+
+.item {
+    padding: var(--space-1);
+    margin: 2px 0;
+    background: #001100;
+    border-left: 3px solid var(--color-green);
+}
+
+.item:hover {
+    background: #002200;
+}
+
+#route-preview {
+    border: 1px solid var(--color-cyan);
+    padding: var(--space-2);
+    margin: var(--space-2) 0;
+    background: var(--color-accent-bg);
+    font-size: var(--font-xs);
+}
+
+.plan-options {
+    width: 100%;
+    border-collapse: collapse;
+    margin: var(--space-1) 0;
+}
+
+.plan-options th,
+.plan-options td {
+    text-align: left;
+    padding: 2px var(--space-1);
+}
+
+.plan-reason {
+    color: var(--color-amber);
+}
+
+#best-trades {
+    font-size: var(--font-xs);
+    margin-top: var(--space-2);
+}
+
+#best-trades h3 {
+    margin: var(--space-2) 0 var(--space-1);
+    font-size: var(--font-xs);
+    color: var(--color-cyan);
+}
+
+.best-trade-row {
+    padding: 2px var(--space-1);
+    border-bottom: 1px solid #003300;
+}
+
+.best-trade-row.blocked {
+    color: var(--color-dim);
+}
+
+.best-trade-reason {
+    color: var(--color-amber);
+}
+
+.best-trades-empty {
+    color: var(--color-muted);
+    font-size: var(--font-xs);
+}
+
+.best-trade-row button {
+    padding: 2px var(--space-2);
+    margin-left: var(--space-2);
+}
+
+.best-trade-row button:disabled {
+    color: #666;
+    border-color: #444;
+}
+
+#route-form-advanced summary {
+    cursor: pointer;
+    color: var(--color-green);
+    margin: var(--space-2) 0;
+    font-size: var(--font-sm);
+}
+
+.clearfix::after {
+    content: '';
+    display: table;
+    clear: both;
+}
+
+#tooltip {
+    position: absolute;
+    background: rgba(0, 50, 0, 0.95);
+    border: 1px solid var(--color-green);
+    padding: var(--space-2);
+    pointer-events: none;
+    display: none;
+    z-index: 1000;
+    max-width: 250px;
+    font-size: var(--font-xs);
+}
+
+select,
+select option {
+    background: #001100;
+    color: var(--color-green);
+    border: 1px solid var(--color-green);
+    padding: var(--space-1);
+    font-family: var(--font-mono);
+    font-size: var(--font-sm);
+    width: 100%;
+    margin: var(--space-1) 0;
+}
+
+.profit {
+    color: var(--color-green);
+}
+
+.loss {
+    color: var(--color-red);
+}
+
+#welcome-modal,
+#charter-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: rgba(0, 0, 0, 0.9);
+    z-index: 2000;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+}
+
+.modal-content {
+    background: #111;
+    border: 2px solid var(--color-green);
+    padding: var(--space-5);
+    max-width: 600px;
+    max-height: 80vh;
+    overflow-y: auto;
+    font-size: var(--font-base);
+}
+
+.modal-content h2 {
+    color: var(--color-cyan);
+    text-shadow: 0 0 10px var(--color-cyan);
+    margin-bottom: var(--space-4);
+}
+
+.modal-content p {
+    margin: var(--space-2) 0;
+    line-height: 22px;
+}
+
+.modal-content ul {
+    margin: var(--space-2) 0 var(--space-2) var(--space-5);
+}
+
+.modal-content li {
+    margin: var(--space-1) 0;
+}
+
+.highlight {
+    color: var(--color-cyan);
+    font-weight: bold;
+}
+
+.start-button {
+    background: #004400;
+    color: var(--color-green);
+    border: 2px solid var(--color-green);
+    padding: var(--space-3) var(--space-5);
+    font-size: var(--font-lg);
+    cursor: pointer;
+    margin-top: var(--space-4);
+    width: 100%;
+    font-family: var(--font-mono);
+}
+
+.start-button:hover {
+    background: #006600;
+    box-shadow: 0 0 20px var(--color-green);
+}
+
+#charter-overlay {
+    display: none;
+    z-index: 2500;
+}
+
+/* The welcome modal is opened by Welcome.js on first run / New charter. */
+#welcome-modal {
+    display: none;
+}
+
+@keyframes credits-pulse {
+    0% {
+        color: var(--color-green);
+    }
+    40% {
+        color: var(--color-white);
+    }
+    100% {
+        color: var(--color-white);
+    }
+}
+
+#credits.credits-pulse {
+    animation: credits-pulse 600ms ease-out;
+}
+
+#onboarding-checklist {
+    margin-top: var(--space-2);
+    font-size: var(--font-xs);
+}
+
+#onboarding-checklist summary {
+    cursor: pointer;
+    color: var(--color-cyan);
+    font-size: var(--font-xs);
+}
+
+#onboarding-steps {
+    margin: var(--space-2) 0 var(--space-2) var(--space-5);
+    padding: 0;
+    font-size: var(--font-xs);
+}
+
+#onboarding-steps li.done {
+    color: var(--color-green);
+}
+
+#onboarding-steps li.pending {
+    color: var(--color-muted);
+}
+
+#onboarding-charter {
+    margin: var(--space-1) 0;
+    color: var(--color-white);
+}
+
+#onboarding-dismiss {
+    font-size: var(--font-xs);
+    padding: 2px var(--space-2);
+    margin-top: var(--space-1);
+}
+
+#toasts {
+    position: fixed;
+    top: var(--space-2);
+    left: var(--space-2);
+    z-index: 3000;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    max-width: 360px;
+    pointer-events: none;
+}
+
+.toast {
+    padding: var(--space-2) var(--space-3);
+    background: #001100;
+    border: 1px solid var(--color-green);
+    border-left: 4px solid var(--color-green);
+    color: var(--color-green);
+    font-size: var(--font-xs);
+    box-shadow: 0 0 10px rgba(0, 255, 0, 0.25);
+    overflow-wrap: anywhere;
+}
+
+.toast-success {
+    border-color: var(--color-cyan);
+    border-left-color: var(--color-cyan);
+    color: var(--color-cyan);
+}
+
+.toast-error {
+    background: #1a0000;
+    border-color: var(--color-red);
+    border-left-color: var(--color-red);
+    color: var(--color-red-soft);
+}
+
+#confirm-modal {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: rgba(0, 0, 0, 0.85);
+    z-index: 2600;
+    display: none;
+    justify-content: center;
+    align-items: center;
+}
+
+#confirm-modal .modal-content {
+    max-width: 420px;
+}
+
+#confirm-message {
+    white-space: pre-line;
+}
+
+.confirm-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--space-2);
+    margin-top: var(--space-4);
+}
+
+#charter-hud {
+    margin: var(--space-2) 0 var(--space-3);
+    padding: var(--space-2);
+    background: #001100;
+    border: 1px solid var(--color-green);
+}
+
+#charter-progress-text {
+    color: var(--color-white);
+    font-size: var(--font-xs);
+    white-space: nowrap;
+}
+
+.charter-bar {
+    height: var(--space-2);
+    margin-top: var(--space-1);
+    background: #001100;
+    border: 1px solid var(--color-green);
+    overflow: hidden;
+}
+
+#charter-bar-fill {
+    height: 100%;
+    width: 0%;
+    background: var(--color-green);
+    box-shadow: 0 0 8px var(--color-green);
+    transition: width 0.3s;
+}
+
+#charter-stats div {
+    margin: var(--space-1) 0;
+}
+
+#charter-rivals div {
+    margin: var(--space-1) 0;
+    color: var(--color-white);
+}
+
+#help-button {
+    position: fixed;
+    top: var(--space-2);
+    right: 370px;
+    background: #003300;
+    color: var(--color-green);
+    border: 1px solid var(--color-green);
+    padding: var(--space-1) var(--space-2);
+    cursor: pointer;
+    z-index: 1500;
+    font-family: var(--font-mono);
+    font-size: var(--font-xs);
+}
+
+#help-button:hover {
+    background: #005500;
+}

@@ -1,11 +1,7 @@
-import { mkdirSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
+import { shot } from './shots.mjs';
 
 const URL = '/astrolog/?seed=42&test=1';
-const screenshots = resolve(dirname(fileURLToPath(import.meta.url)), '../../docs/screenshots');
-mkdirSync(screenshots, { recursive: true });
 
 test('core loop: seed, build a route, advance time, save and reset', async ({ page }) => {
     const consoleErrors = [];
@@ -105,7 +101,7 @@ test('core loop: seed, build a route, advance time, save and reset', async ({ pa
     await expect(
         page.locator('.toast-success').filter({ hasText: 'Depot purchased' })
     ).toContainText('Depot purchased');
-    await page.screenshot({ path: resolve(screenshots, 'ux-toast-1280.png') });
+    await shot(page, 'ux-toast-1280.png');
 
     const spareVehicleId = await page.evaluate(
         () => window.__astrolog.vehicleManager.getAvailableVehicles()[0].id
@@ -126,7 +122,7 @@ test('core loop: seed, build a route, advance time, save and reset', async ({ pa
     const box = await preview.boundingBox();
     expect(box.y).toBeGreaterThanOrEqual(0);
     expect(box.y + box.height).toBeLessThanOrEqual(720);
-    await page.screenshot({ path: resolve(screenshots, 'ux-planner-1280.png') });
+    await shot(page, 'ux-planner-1280.png');
     await page.locator('#btn-plan-create').click();
     await expect(page.locator('#route-count')).toHaveText('2');
     await expect(
@@ -161,7 +157,7 @@ test('core loop: seed, build a route, advance time, save and reset', async ({ pa
 
     await page.locator(`[data-close-route="${routeId}"]`).click();
     await expect(page.locator('#confirm-modal')).toBeVisible();
-    await page.screenshot({ path: resolve(screenshots, 'ux-confirm-1280.png') });
+    await shot(page, 'ux-confirm-1280.png');
     await page.locator('#confirm-ok').click();
     await expect(page.locator('#confirm-modal')).toBeHidden();
     await expect(page.locator('#route-count')).toHaveText('1');
@@ -351,7 +347,7 @@ test('best trades from here and hover tooltip on the map', async ({ page }) => {
     await expect(tooltip).toContainText(hover.name);
     await expect(tooltip).toContainText('Port Slots');
     await expect(tooltip).toContainText('Best:');
-    await page.screenshot({ path: resolve(screenshots, 'ux-best-trades-1280.png') });
+    await shot(page, 'ux-best-trades-1280.png');
 
     await page.mouse.move(hover.empty.x, hover.empty.y);
     await expect(tooltip).toBeHidden();

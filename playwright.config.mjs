@@ -12,7 +12,23 @@ export default defineConfig({
         viewport: { width: 1280, height: 720 },
         trace: 'retain-on-failure',
     },
-    projects: [{ name: 'chromium', use: { browserName: 'chromium' } }],
+    projects: [
+        {
+            name: 'chromium',
+            use: { browserName: 'chromium' },
+            testIgnore: /\.phone\.spec\.mjs$/,
+        },
+        {
+            name: 'phone',
+            use: {
+                browserName: 'chromium',
+                viewport: { width: 390, height: 844 },
+                hasTouch: true,
+                isMobile: true,
+            },
+            testMatch: /\.phone\.spec\.mjs$/,
+        },
+    ],
     webServer: {
         command: 'node scripts/serve-subpath.mjs',
         url: 'http://127.0.0.1:4187/astrolog/',

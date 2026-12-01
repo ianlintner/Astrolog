@@ -1,12 +1,8 @@
 // First-run onboarding smoke: checklist, map planner, delivery floater and welcome persistence.
-import { mkdirSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
+import { shot } from './shots.mjs';
 
 const URL = '/astrolog/?seed=42&test=1';
-const screenshots = resolve(dirname(fileURLToPath(import.meta.url)), '../../docs/screenshots');
-mkdirSync(screenshots, { recursive: true });
 
 async function waitForGame(page) {
     await page.waitForFunction(
@@ -96,7 +92,7 @@ test('first-run checklist, delivery floater, welcome once and New charter', asyn
     await page.locator('#btn-plan-create').click();
     await expect(routeStep).toHaveClass(/done/);
     await expect(checklist).toContainText('(2/4 complete)');
-    await page.screenshot({ path: resolve(screenshots, 'ux-checklist-1280.png') });
+    await shot(page, 'ux-checklist-1280.png');
 
     // The CSS pulse lasts 600 ms, shorter than one clock step: observe it at
     // the moment pulseCredits() fires rather than after runFor() finishes.
