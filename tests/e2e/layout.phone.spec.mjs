@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { shot } from './shots.mjs';
 
 const URL = '/astrolog/?seed=42&test=1';
 
@@ -105,5 +106,140 @@ test('phone touch: tap selects, drag pans, pinch zooms', async ({ page }) => {
     const afterZoom = await page.evaluate(() => window.__astrolog.renderer.camera.zoom);
     expect(afterZoom).toBeGreaterThan(beforeZoom);
 
+    expect(errors, `page/console errors: ${errors.join('; ')}`).toEqual([]);
+});
+
+const noHorizontalOverflow = (page) =>
+    page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+
+test('phone layout: full-width canvas, contained overlays and bottom drawer', async ({ page }) => {
+    const errors = [];
+    page.on('console', (msg) => {
+        if (msg.type() === 'error') errors.push(msg.text());
+    });
+    page.on('pageerror', (error) => errors.push(error.message));
+
+    await page.goto(URL);
+    await page.waitForFunction(
+        () => window.__astrolog?.starSystemManager?.starSystems?.length === 100
+    );
+    // Welcome must fit 390px while open as well as after dismissal.
+    await expect(page.locator('#welcome-modal')).toBeVisible();
+    expect(await noHorizontalOverflow(page), 'overflow with welcome open').toBe(true);
+    await page.locator('#welcome-start').click();
+    await expect(page.locator('#welcome-modal')).toBeHidden();
+    expect(await noHorizontalOverflow(page), 'overflow after welcome').toBe(true);
+
+    const canvasWidth = await page
+        .locator('#gameCanvas')
+        .evaluate((el) => el.getBoundingClientRect().width);
+    expect(canvasWidth).toBeGreaterThanOrEqual(380);
+
+    const help = await page.locator('#help-button').boundingBox();
+    expect(help.x).toBeGreaterThanOrEqual(0);
+    expect(help.y).toBeGreaterThanOrEqual(0);
+    expect(help.x + help.width).toBeLessThanOrEqual(390);
+    expect(help.y + help.height).toBeLessThanOrEqual(844);
+
+    const toggle = page.locator('#drawer-toggle');
+    const toggleBox = await toggle.boundingBox();
+    expect(toggleBox.width).toBeGreaterThanOrEqual(44);
+    expect(toggleBox.height).toBeGreaterThanOrEqual(44);
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+
+    const collapsed = await page.locator('#ui-panel').boundingBox();
+    await shot(page, 'look-map-390.png');
+
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await expect
+        .poll(() => page.locator('#ui-panel').evaluate((el) => el.getBoundingClientRect().height))
+        .toBeGreaterThan(collapsed.height + 100);
+    expect(await noHorizontalOverflow(page), 'overflow with drawer open').toBe(true);
+    await page.locator('#btn-plan-from').scrollIntoViewIfNeeded();
+    await shot(page, 'look-drawer-390.png');
+
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect
+        .poll(() => page.locator('#ui-panel').evaluate((el) => el.getBoundingClientRect().height))
+        .toBeLessThan(collapsed.height + 10);
+    expect(errors, `page/console errors: ${errors.join('; ')}`).toEqual([]);
+});
+
+test('phone layout: start a route by tapping the map and confirm it', async ({ page }) => {
+    const errors = [];
+    page.on('console', (msg) => {
+        if (msg.type() === 'error') errors.push(msg.text());
+    });
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.clock.install();
+    await boot(page);
+
+    // Pick a profitable pair with depots at both ends, then frame both on the
+    // map so the entire flow happens through touch input on the phone layout.
+    const pair = await page.evaluate(async () => {
+        const game = window.__astrolog;
+        const { starSystemManager, gameState, renderer } = game;
+        const { previewRoute } = await import('/astrolog/src/modules/Planner.js');
+        for (const from of starSystemManager.starSystems) {
+            for (const to of starSystemManager.starSystems) {
+                if (from.id === to.id || !starSystemManager.findPath(from.id, to.id)) continue;
+                gameState.addDepot(from.id);
+                gameState.addDepot(to.id);
+                if (!previewRoute(game.plannerCtx, from.id, to.id).ok) continue;
+                renderer.camera.zoom = 0.5;
+                renderer.centerCamera((from.x + to.x) / 2, (from.y + to.y) / 2);
+                game.uiManager.updateAll();
+                const rect = game.canvas.getBoundingClientRect();
+                const a = renderer.worldToScreen(from.x, from.y);
+                const b = renderer.worldToScreen(to.x, to.y);
+                const point = (p) => ({ x: rect.left + p.x, y: rect.top + p.y });
+                const start = point(a);
+                const end = point(b);
+                const visible = (p) => p.x >= 12 && p.x <= 378 && p.y >= 12 && p.y <= 770;
+                if (visible(start) && visible(end)) {
+                    return { from: from.id, to: to.id, name: from.name, start, end };
+                }
+            }
+        }
+        return null;
+    });
+    expect(pair, 'expected a visible profitable pair with depots').not.toBeNull();
+
+    await page.touchscreen.tap(pair.start.x, pair.start.y);
+    await expect(page.locator('#selected-system')).toContainText(pair.name);
+    // Selecting a system peeks the drawer so the map stays usable.
+    await expect(page.locator('#drawer-toggle')).toHaveAttribute('aria-expanded', 'false');
+    await expect
+        .poll(() => page.locator('#ui-panel').evaluate((el) => el.getBoundingClientRect().height))
+        .toBeLessThan(70);
+
+    // Open the drawer only to press Plan from here; planning peeks it again.
+    await page.locator('#drawer-toggle').click();
+    await expect
+        .poll(() => page.locator('#ui-panel').evaluate((el) => el.getBoundingClientRect().height))
+        .toBeGreaterThan(300);
+    await page.locator('#btn-plan-from').click();
+    await expect(page.locator('#route-preview')).toContainText('click the destination');
+    await expect(page.locator('#drawer-toggle')).toHaveAttribute('aria-expanded', 'false');
+    // Wait out the drawer's close transition so the destination tap hits the map.
+    await expect
+        .poll(() => page.locator('#ui-panel').evaluate((el) => el.getBoundingClientRect().height))
+        .toBeLessThan(70);
+
+    await page.touchscreen.tap(pair.end.x, pair.end.y);
+    // Preview opens the drawer so the route can be confirmed.
+    await expect(page.locator('#drawer-toggle')).toHaveAttribute('aria-expanded', 'true');
+    const preview = page.locator('#route-preview');
+    await expect(preview).toContainText('days/trip');
+    await expect
+        .poll(() => page.locator('#ui-panel').evaluate((el) => el.getBoundingClientRect().height))
+        .toBeGreaterThan(300);
+    await page.locator('#btn-plan-create').scrollIntoViewIfNeeded();
+    await page.locator('#btn-plan-create').click();
+    await expect(preview).toBeHidden();
+    await expect(page.locator('#route-list')).toContainText('Net/day:');
+    expect(await noHorizontalOverflow(page), 'overflow after route creation').toBe(true);
     expect(errors, `page/console errors: ${errors.join('; ')}`).toEqual([]);
 });
