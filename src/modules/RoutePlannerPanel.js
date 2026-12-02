@@ -17,12 +17,13 @@ const escapeHtml = (text) =>
 export class RoutePlannerPanel {
     // ctx = Planner context ({ starSystemManager, gameState, vehicleManager, routeManager,
     // marketPressure }); getSelected() returns the selected system; onChange() refreshes the UI.
-    constructor({ ctx, renderer, getSelected, onChange, onRouteCreated }) {
+    constructor({ ctx, renderer, getSelected, onChange, onRouteCreated, onStateChange }) {
         this.ctx = ctx;
         this.renderer = renderer;
         this.getSelected = getSelected;
         this.onChange = onChange ?? (() => {});
         this.onRouteCreated = onRouteCreated ?? (() => {});
+        this.onStateChange = onStateChange ?? (() => {});
 
         this.state = 'idle';
         this.fromId = null;
@@ -173,6 +174,7 @@ export class RoutePlannerPanel {
         }
         this.panel.style.display = this.state === 'idle' ? 'none' : 'block';
         this.renderer?.setPlan?.(plan);
+        this.onStateChange(this.state);
         if (html === this.lastHtml) return;
         this.lastHtml = html;
         this.panel.innerHTML = html;

@@ -19,6 +19,8 @@ import { WelcomeModal, readOnboarded, clearOnboarded } from './modules/Welcome.j
 import { MarketPressure } from './modules/Economy.js';
 import { advanceWorldDay, startNewWorld } from './modules/World.js';
 import { PanelSections } from './modules/PanelSections.js';
+import { PhoneDrawer } from './modules/PhoneDrawer.js';
+import { BALANCE } from './modules/balance.js';
 
 const BEST_RESULT_KEY = 'astrolog-best';
 
@@ -28,6 +30,16 @@ class Game {
 
         // Collapsible panel sections restore their saved open/closed state.
         this.panelSections = new PanelSections();
+
+        // On phones the panel becomes a bottom drawer. Canvas resize follows
+        // its layout changes so the backing store always matches the viewport.
+        this.phoneDrawer = new PhoneDrawer({
+            onToggle: () => this.resizeCanvas(),
+        });
+        if (typeof ResizeObserver !== 'undefined') {
+            this.canvasResizeObserver = new ResizeObserver(() => this.resizeCanvas());
+            this.canvasResizeObserver.observe(document.getElementById('canvas-container'));
+        }
 
         // Resize canvas to fit container
         this.resizeCanvas();
@@ -147,8 +159,12 @@ class Game {
             ctx: this.plannerCtx,
             renderer: this.renderer,
             getSelected: () => this.uiManager.selectedSystem,
-            onChange: () => this.uiManager.updateAll(),
+            onChange: () => {
+                this.uiManager.updateAll();
+                this.updateDrawerSummary();
+            },
             onRouteCreated: (routeId) => this.uiManager.notifyOnboarding('route', { routeId }),
+            onStateChange: (step) => this.phoneDrawer.applyPlannerStep(step),
         });
         this.uiManager.setPlanner(this.routePlanner);
 
@@ -179,6 +195,7 @@ class Game {
 
         // Initial UI update
         this.uiManager.updateAll();
+        this.updateDrawerSummary();
 
         // The modal opens on a brand-new first run; a saved game never reopens it,
         // and #help-button still opens it on demand.
@@ -247,8 +264,21 @@ class Game {
         this.canvas.height = container.clientHeight;
     }
 
+    updateDrawerSummary() {
+        const summary = document.getElementById('drawer-summary');
+        if (!summary) return;
+        const credits = Math.floor(this.gameState.credits)
+            .toString()
+            .replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+        const percent = Math.round(
+            Math.max(0, Math.min(100, (this.gameState.credits / BALANCE.charterTarget) * 100))
+        );
+        summary.textContent = `${credits} cr · Day ${this.gameState.day} · ${percent}%`;
+    }
+
+    // A tap on the map keeps the phone map usable by peeking the drawer.
     onSystemSelect(system) {
-        // While planning a route, the next click picks the destination, not a selection.
+        this.phoneDrawer.collapseForMap();
         if (this.routePlanner.handleSystemClick(system)) return;
         this.renderer.setSelectedSystem(system);
         this.uiManager.setSelectedSystem(system);
@@ -281,6 +311,7 @@ class Game {
         this.uiManager.updateStats();
         this.uiManager.updateRouteList();
         this.uiManager.updateSelectedSystemUI();
+        this.updateDrawerSummary();
 
         const transition = this.charter.check(this.gameState);
         if (transition) this.onCharterEnd();

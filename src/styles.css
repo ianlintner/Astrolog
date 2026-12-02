@@ -764,3 +764,144 @@ select option {
 #route-form-advanced {
     margin-top: var(--space-1);
 }
+
+/* The drawer handle only exists in the phone layout. */
+#drawer-handle {
+    display: none;
+}
+
+/* AS-LOOK:5 - phone layout: full-width canvas with a bottom drawer panel.
+   Desktop rules above are intentionally untouched. */
+@media (max-width: 600px) {
+    #game-container {
+        display: block;
+        width: 100vw;
+        height: 100vh;
+    }
+
+    #canvas-container {
+        width: 100vw;
+        height: calc(100vh - 56px);
+        overflow: hidden;
+    }
+
+    #gameCanvas {
+        width: 100%;
+        height: 100%;
+    }
+
+    #ui-panel {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        width: 100vw;
+        max-height: 70vh;
+        height: 56px;
+        border-left: 0;
+        border-top: 2px solid var(--color-green);
+        overflow-y: hidden;
+        transition: height 0.18s ease-out;
+        overscroll-behavior: contain;
+    }
+
+    #ui-panel.drawer-expanded {
+        height: 70vh;
+        overflow-y: auto;
+    }
+
+    #drawer-handle {
+        display: flex;
+        align-items: center;
+        gap: var(--space-2);
+        position: sticky;
+        top: 0;
+        z-index: 2;
+        min-height: 56px;
+        padding: var(--space-1) var(--space-2);
+        background: var(--color-panel);
+        border-bottom: 1px solid #003300;
+        white-space: nowrap;
+        overflow: hidden;
+    }
+
+    #drawer-toggle {
+        flex: 0 0 auto;
+        min-width: 88px;
+        min-height: 44px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: var(--space-1);
+        padding: var(--space-1) var(--space-2);
+        margin: 0;
+        font-size: var(--font-sm);
+        line-height: 20px;
+    }
+
+    .drawer-label {
+        font-size: var(--font-xs);
+    }
+
+    #drawer-summary {
+        color: var(--color-white);
+        font-size: var(--font-xs);
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    #ui-panel.drawer-expanded #drawer-toggle span[aria-hidden='true'] {
+        transform: rotate(180deg);
+    }
+
+    #help-button {
+        top: var(--space-2);
+        right: var(--space-2);
+        min-width: 44px;
+        min-height: 44px;
+        padding: var(--space-2);
+    }
+
+    .modal-content {
+        width: calc(100vw - 2 * var(--space-3));
+        max-width: calc(100vw - 2 * var(--space-3));
+        padding: var(--space-3);
+        max-height: calc(100vh - 2 * var(--space-3));
+        overflow-wrap: anywhere;
+    }
+
+    #confirm-modal .modal-content {
+        max-width: calc(100vw - 2 * var(--space-3));
+    }
+
+    .confirm-actions {
+        flex-wrap: wrap;
+    }
+
+    #toasts {
+        left: var(--space-2);
+        right: var(--space-2);
+        max-width: calc(100vw - 2 * var(--space-2));
+    }
+
+    #tooltip {
+        max-width: calc(100vw - 2 * var(--space-2));
+        overflow-wrap: anywhere;
+    }
+
+    #charter-progress-text {
+        white-space: normal;
+    }
+
+    .plan-options {
+        display: block;
+        width: 100%;
+        overflow-x: auto;
+    }
+
+    #onboarding-steps,
+    .system-stats,
+    .system-goods {
+        grid-template-columns: 1fr;
+    }
+}
