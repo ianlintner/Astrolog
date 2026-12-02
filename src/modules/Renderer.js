@@ -34,6 +34,12 @@ export class Renderer {
             targetY: 0,
         };
 
+        // Touch hint wording is shorter so it clears the fixed Help button.
+        this.touchMode =
+            typeof window !== 'undefined' &&
+            (window.matchMedia?.('(max-width: 600px)').matches ||
+                (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0));
+
         this.selectedSystem = null;
         this.plan = null;
 
@@ -554,7 +560,10 @@ export class Renderer {
         ctx.fillStyle = '#9fe6b0';
         ctx.font = '12px "Courier New", monospace';
         ctx.textAlign = 'left';
-        ctx.fillText('Drag to pan | Scroll to zoom | Click systems to select', 10, 20);
+        const hint = this.touchMode
+            ? 'Drag to pan | Pinch to zoom | Tap a system'
+            : 'Drag to pan | Scroll to zoom | Click systems to select';
+        ctx.fillText(hint, 10, 20);
     }
 
     findSystemAtPosition(worldX, worldY) {
