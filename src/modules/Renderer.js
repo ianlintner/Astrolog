@@ -1,6 +1,8 @@
 // Renderer.js - Canvas rendering engine
 import { estimateLabelWidth, LABEL_FONT_SIZE, layoutLabels } from './LabelLayout.js';
 import { aiRouteStyle, routeColorForGood, routeLegend } from './RouteColors.js';
+import { tripProgress } from './Economy.js';
+import { pointOnPath, visualPosition } from './Motion.js';
 import {
     createStarfield,
     hexToRgba,
@@ -53,6 +55,11 @@ export class Renderer {
         // Delivery floaters: small canvas-drawn "+N cr" labels. No DOM per floater.
         this.floaters = [];
         this.totalDeliveryFloaters = 0;
+
+        // Visual-only day progress set by Game each frame. Test hook: the
+        // world point drawn for each active player vehicle this frame.
+        this.dayProgress = 0;
+        this.lastVehiclePoints = new Map();
     }
 
     setSelectedSystem(system) {
@@ -271,16 +278,20 @@ export class Renderer {
                 }
                 ctx.stroke();
 
-                // Draw vehicle
-                const pathIndex = Math.floor(vehicle.position * (route.path.length - 1));
-                const nextIndex = Math.min(pathIndex + 1, route.path.length - 1);
-                const t = vehicle.position * (route.path.length - 1) - pathIndex;
-
-                const sys1 = this.starSystemManager.starSystems[route.path[pathIndex]];
-                const sys2 = this.starSystemManager.starSystems[route.path[nextIndex]];
-
-                const vx = sys1.x + (sys2.x - sys1.x) * t;
-                const vy = sys1.y + (sys2.y - sys1.y) * t;
+                // Draw vehicle at its smoothly interpolated VISUAL position.
+                // vehicle.position (simulation state) is never mutated here.
+                const perDay = tripProgress(route.path, vehicle.speed);
+                const drawnFraction = visualPosition(vehicle.position, perDay, this.dayProgress);
+                const { x: vx, y: vy } = pointOnPath(
+                    route.path,
+                    this.starSystemManager.starSystems,
+                    drawnFraction
+                );
+                this.lastVehiclePoints.set(route.vehicleId, {
+                    x: vx,
+                    y: vy,
+                    fraction: drawnFraction,
+                });
 
                 ctx.fillStyle = '#fff2a8';
                 ctx.beginPath();
@@ -324,18 +335,19 @@ export class Renderer {
                     ctx.stroke();
                     ctx.setLineDash([]);
 
-                    // Draw AI vehicle
+                    // Draw AI vehicle at an interpolated visual position only.
                     if (!route.path || route.path.length < 2) return;
-
-                    const pathIndex = Math.floor(vehicle.position * (route.path.length - 1));
-                    const nextIndex = Math.min(pathIndex + 1, route.path.length - 1);
-                    const t = vehicle.position * (route.path.length - 1) - pathIndex;
-
-                    const sys1 = this.starSystemManager.starSystems[route.path[pathIndex]];
-                    const sys2 = this.starSystemManager.starSystems[route.path[nextIndex]];
-
-                    const vx = sys1.x + (sys2.x - sys1.x) * t;
-                    const vy = sys1.y + (sys2.y - sys1.y) * t;
+                    const perDay = tripProgress(route.path, vehicle.speed);
+                    const drawnFraction = visualPosition(
+                        vehicle.position,
+                        perDay,
+                        this.dayProgress
+                    );
+                    const { x: vx, y: vy } = pointOnPath(
+                        route.path,
+                        this.starSystemManager.starSystems,
+                        drawnFraction
+                    );
 
                     ctx.fillStyle = style.color;
                     ctx.beginPath();

@@ -18,6 +18,7 @@ import { OnboardingPanel } from './modules/OnboardingPanel.js';
 import { WelcomeModal, readOnboarded, clearOnboarded } from './modules/Welcome.js';
 import { MarketPressure } from './modules/Economy.js';
 import { advanceWorldDay, startNewWorld } from './modules/World.js';
+import { DAY_MS, dayProgress } from './modules/Motion.js';
 import { PanelSections } from './modules/PanelSections.js';
 import { PhoneDrawer } from './modules/PhoneDrawer.js';
 import { BALANCE } from './modules/balance.js';
@@ -211,6 +212,12 @@ class Game {
         this.lastTime = Date.now();
         this.gameLoop();
 
+        // Day-cycle timing is purely visual: the 5000 ms tick and the day
+        // logic stay unchanged. `dayStartedAt` anchors the interpolation and
+        // `frozenDayProgress` holds the value while the charter overlay pauses.
+        this.dayStartedAt = this.lastTime;
+        this.frozenDayProgress = null;
+
         // Start day cycle (every 5 seconds = 1 day)
         this.dayCycleInterval = setInterval(() => this.advanceDay(), 5000);
 
@@ -313,6 +320,10 @@ class Game {
         this.uiManager.updateSelectedSystemUI();
         this.updateDrawerSummary();
 
+        // Only a successful day resets the visual interpolation anchor.
+        this.dayStartedAt = Date.now();
+        this.frozenDayProgress = null;
+
         const transition = this.charter.check(this.gameState);
         if (transition) this.onCharterEnd();
     }
@@ -386,6 +397,23 @@ class Game {
         const now = Date.now();
         const dt = (now - this.lastTime) / 1000;
         this.lastTime = now;
+
+        // Freeze motion while the charter result overlay is open. On resume,
+        // shift the anchor by the paused wall-clock duration so the freighter
+        // continues from the same visual point instead of jumping forward.
+        const paused = !!this.uiManager?.isCharterOverlayOpen();
+        if (paused) {
+            if (this.frozenDayProgress === null) {
+                this.frozenDayProgress = dayProgress(now, this.dayStartedAt);
+            }
+            this.renderer.dayProgress = this.frozenDayProgress;
+        } else {
+            if (this.frozenDayProgress !== null) {
+                this.dayStartedAt = now - this.frozenDayProgress * DAY_MS;
+                this.frozenDayProgress = null;
+            }
+            this.renderer.dayProgress = dayProgress(now, this.dayStartedAt);
+        }
 
         this.renderer.updateCamera();
         this.renderer.render();
