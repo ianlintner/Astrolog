@@ -2,6 +2,12 @@
 
 A browser-based space logistics management game inspired by classic Japanese management games. Manage trade routes, vehicles, and infrastructure across a vast network of star systems.
 
+## Play Online
+
+The game is hosted on the [Cat Herding Games hub](https://games.cat-herding.net/astrolog/) at
+https://games.cat-herding.net/astrolog/. The hub builds this repository's `main` branch under
+`/astrolog/`; this repository keeps CI only and no longer deploys its own Azure Static Web App.
+
 ## Game Overview
 
 Space Logistics Tycoon is a strategic management game where you build and operate a space transportation empire. Buy vehicles, establish depots and warehouses, and create profitable trade routes across 100 interconnected star systems.
