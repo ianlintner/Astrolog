@@ -18,12 +18,16 @@ import { OnboardingPanel } from './modules/OnboardingPanel.js';
 import { WelcomeModal, readOnboarded, clearOnboarded } from './modules/Welcome.js';
 import { MarketPressure } from './modules/Economy.js';
 import { advanceWorldDay, startNewWorld } from './modules/World.js';
+import { PanelSections } from './modules/PanelSections.js';
 
 const BEST_RESULT_KEY = 'astrolog-best';
 
 class Game {
     constructor() {
         this.canvas = document.getElementById('gameCanvas');
+
+        // Collapsible panel sections restore their saved open/closed state.
+        this.panelSections = new PanelSections();
 
         // Resize canvas to fit container
         this.resizeCanvas();
