@@ -78,8 +78,20 @@ export class Renderer {
         this.camera.y = this.camera.targetY;
     }
 
-    zoomCamera(delta) {
-        this.camera.zoom = Math.max(0.3, Math.min(2, this.camera.zoom * delta));
+    // `focal` is an optional screen point (canvas-local CSS px). When given,
+    // the world point under it stays fixed while zooming. Omitting it keeps
+    // the original behaviour of zooming around the canvas origin.
+    zoomCamera(delta, focal) {
+        const previous = this.camera.zoom;
+        const next = Math.max(0.3, Math.min(2, previous * delta));
+        if (!focal || next === previous) {
+            this.camera.zoom = next;
+            return;
+        }
+        const world = this.screenToWorld(focal.x, focal.y);
+        this.camera.zoom = next;
+        this.camera.x = focal.x - world.x * next;
+        this.camera.y = focal.y - world.y * next;
     }
 
     worldToScreen(worldX, worldY) {
