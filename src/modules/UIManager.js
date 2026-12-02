@@ -1,10 +1,16 @@
 // UIManager.js - UI panel management
 import { BALANCE } from './balance.js';
-import { netPerTrip, routeMargin, tripDays } from './Economy.js';
 import { confirmAction, toast } from './Notify.js';
-import { routeNetPerDay } from './Planner.js';
 import { DayCache } from './DayCache.js';
 import { hoverDetails, hoverHtml } from './HoverTooltip.js';
+import {
+    attachRouteCloseListener,
+    renderAICompetitors,
+    renderExclusiveRouteSelector,
+    renderRouteList,
+    renderVehicleList,
+} from './AssetPanels.js';
+import { renderSelectedSystem } from './SelectedSystemPanel.js';
 
 export class UIManager {
     constructor(
@@ -163,33 +169,7 @@ export class UIManager {
 
     // One delegated listener survives the route list being re-rendered.
     setupRouteCloseListener() {
-        const list = document.getElementById('route-list');
-        if (!list) return;
-        list.addEventListener('click', async (event) => {
-            const button = event.target.closest('[data-close-route]');
-            if (!button) return;
-            const routeId = parseInt(button.dataset.closeRoute, 10);
-            const route = this.routeManager.routes.find((r) => r.id === routeId);
-            const notice = route?.hasExclusiveRights
-                ? '\nExclusive trade rights on this lane will be dropped.'
-                : '';
-            const confirmed = await confirmAction({
-                title: 'Close this route?',
-                message: `Close this route? Its freighter will become Idle.${notice}`,
-                confirmLabel: 'Close Route',
-                cancelLabel: 'Cancel',
-            });
-            if (!confirmed) return;
-            const result = this.routeManager.closeRoute(routeId);
-            if (!result.success) {
-                toast(result.error, 'error');
-            } else {
-                const from = this.starSystemManager.getSystem(route.from)?.name ?? route.from;
-                const to = this.starSystemManager.getSystem(route.to)?.name ?? route.to;
-                toast(`Route closed: ${from} → ${to}.`, 'success');
-            }
-            this.updateAll();
-        });
+        attachRouteCloseListener(this, () => this.updateAll());
     }
 
     setupSaveButtonListeners() {
@@ -430,62 +410,7 @@ export class UIManager {
     }
 
     updateSelectedSystemUI() {
-        const container = document.getElementById('selected-system');
-        if (!this.selectedSystem) {
-            container.innerHTML = '<p>Click on a star system to select it</p>';
-            this.bestTradesPanel?.clear();
-            return;
-        }
-
-        const sys = this.selectedSystem;
-        const depotCount = this.gameState.getDepotCount(sys.id);
-        const warehouseCount = this.gameState.getWarehouseCount(sys.id);
-        const slotCount = this.gameState.getPortSlots(sys.id);
-        const slotsUsed = this.routeManager.routes.filter(
-            (r) => r.active && (r.from === sys.id || r.to === sys.id)
-        ).length;
-
-        let html = `
-            <div class="stat clearfix">
-                <span class="stat-label">Name:</span>
-                <span class="stat-value">${sys.name}</span>
-            </div>
-            <div class="stat clearfix">
-                <span class="stat-label">Population:</span>
-                <span class="stat-value">${sys.population}M</span>
-            </div>
-            <div class="stat clearfix">
-                <span class="stat-label">Depots:</span>
-                <span class="stat-value">${depotCount}</span>
-            </div>
-            <div class="stat clearfix">
-                <span class="stat-label">Warehouses:</span>
-                <span class="stat-value">${warehouseCount}</span>
-            </div>
-            <div class="stat clearfix">
-                <span class="stat-label">Port Slots:</span>
-                <span class="stat-value">${slotsUsed} / ${slotCount} in use</span>
-            </div>
-            <h3>Exports (Buy)</h3>
-        `;
-
-        sys.exports.forEach((good) => {
-            const margin = this.marketPressure?.marketMargin(sys.id, good.id, 'export');
-            const note =
-                margin === null || margin === undefined ? '' : ` · ${margin}cr/unit margin`;
-            html += `<div class="item">${good.name}: ${good.price}cr${note}</div>`;
-        });
-
-        html += '<h3>Imports (Sell)</h3>';
-        sys.imports.forEach((good) => {
-            const margin = this.marketPressure?.marketMargin(sys.id, good.id, 'import');
-            const note =
-                margin === null || margin === undefined ? '' : ` · ${margin}cr/unit margin`;
-            html += `<div class="item">${good.name}: ${good.price}cr${note}</div>`;
-        });
-
-        container.innerHTML = html;
-        this.bestTradesPanel?.refresh();
+        renderSelectedSystem(this);
     }
 
     updateRouteSelectors() {
@@ -511,73 +436,11 @@ export class UIManager {
     }
 
     updateRouteList() {
-        const container = document.getElementById('route-list');
-        const routes = this.routeManager.getActiveRoutes();
-
-        if (routes.length === 0) {
-            container.innerHTML = '<p style="color: #666;">No active routes</p>';
-            return;
-        }
-
-        let html = '';
-        routes.forEach((route) => {
-            const fromSystem = this.starSystemManager.getSystem(route.from);
-            const toSystem = this.starSystemManager.getSystem(route.to);
-            const good = this.gameState.getGoodByName(route.good);
-            const vehicle = this.vehicleManager.getVehicle(route.vehicleId);
-            const tripLength = tripDays(route.path);
-            const net = netPerTrip(route, vehicle);
-            const margin = routeMargin(route);
-            const marginText =
-                margin === route.profit
-                    ? `${margin}cr/unit`
-                    : `${margin}cr/unit effective (base ${route.profit})`;
-            const profitClass = net > 0 ? 'profit' : 'loss';
-            const exclusiveBadge = route.hasExclusiveRights
-                ? '<span style="color: #ff0;">🔒 Exclusive</span><br>'
-                : '';
-
-            html += `
-                <div class="item">
-                    <strong>${vehicle.name}</strong><br>
-                    ${fromSystem.name} → ${toSystem.name}<br>
-                    ${good.name}<br>
-                    ${exclusiveBadge}
-                    Trip: ${tripLength} day${tripLength === 1 ? '' : 's'}<br>
-                    <span class="${profitClass}">Net/trip: ${net}cr</span> (after fuel)<br>
-                    <span class="${profitClass}">Net/day: ${routeNetPerDay(route, vehicle)} cr</span><br>
-                    <span class="${profitClass}">Margin: ${marginText}</span><br>
-                    <button type="button" data-close-route="${route.id}">Close</button>
-                </div>
-            `;
-        });
-
-        container.innerHTML = html;
+        renderRouteList(this);
     }
 
     updateVehicleList() {
-        const container = document.getElementById('vehicle-list');
-
-        if (this.vehicleManager.vehicles.length === 0) {
-            container.innerHTML = '<p style="color: #666;">No vehicles</p>';
-            return;
-        }
-
-        let html = '';
-        this.vehicleManager.vehicles.forEach((v) => {
-            const status = v.assignedRoute !== null ? 'Active' : 'Idle';
-            const statusColor = v.assignedRoute !== null ? '#0f0' : '#f80';
-
-            html += `
-                <div class="item">
-                    <strong>${v.name}</strong><br>
-                    Capacity: ${v.capacity} units<br>
-                    Status: <span style="color: ${statusColor}">${status}</span>
-                </div>
-            `;
-        });
-
-        container.innerHTML = html;
+        renderVehicleList(this);
     }
 
     showTooltip(system, x, y) {
@@ -637,52 +500,10 @@ export class UIManager {
     }
 
     updateExclusiveRouteSelector() {
-        const select = document.getElementById('exclusive-route');
-        select.innerHTML = '<option value="">Select Your Route...</option>';
-
-        const routes = this.routeManager.getActiveRoutes();
-        routes.forEach((route) => {
-            if (!route.hasExclusiveRights) {
-                const fromSystem = this.starSystemManager.getSystem(route.from);
-                const toSystem = this.starSystemManager.getSystem(route.to);
-                const good = this.gameState.getGoodByName(route.good);
-                select.innerHTML += `<option value="${route.id}">${fromSystem.name} → ${toSystem.name} (${good.name})</option>`;
-            }
-        });
+        renderExclusiveRouteSelector(this);
     }
 
     updateAICompetitors() {
-        const container = document.getElementById('ai-competitors');
-        if (!this.aiCompetitorManager) {
-            container.innerHTML = '<p style="color: #666;">No AI competitors</p>';
-            return;
-        }
-
-        const aiPlayers = this.aiCompetitorManager.getAllAIPlayers();
-        if (aiPlayers.length === 0) {
-            container.innerHTML = '<p style="color: #666;">No AI competitors</p>';
-            return;
-        }
-
-        let html = '';
-        aiPlayers.forEach((ai) => {
-            const depots = this.aiCompetitorManager.getAIDepotCount(ai);
-            const warehouses = this.aiCompetitorManager.getAIWarehouseCount(ai);
-            const routes = this.aiCompetitorManager.getAIActiveRoutesCount(ai);
-
-            html += `
-                <div class="item">
-                    <strong>${ai.name}</strong><br>
-                    Credits: ${Math.floor(ai.credits)}cr<br>
-                    Vehicles: ${ai.vehicles.length}<br>
-                    Depots: ${depots}<br>
-                    Warehouses: ${warehouses}<br>
-                    Routes: ${routes}<br>
-                    Trade Rights: ${ai.tradeRights.length}
-                </div>
-            `;
-        });
-
-        container.innerHTML = html;
+        renderAICompetitors(this);
     }
 }

@@ -557,3 +557,210 @@ select option {
 #help-button:hover {
     background: #005500;
 }
+
+/* AS-LOOK:2 - compact, collapsible side panel.
+   The actionable block (HUD -> Plan) stays inside 720px; secondary lists
+   collapse into sections whose state is saved by PanelSections.js. */
+#ui-panel {
+    padding: var(--space-2);
+}
+
+.panel-header {
+    margin-bottom: var(--space-1);
+    padding-bottom: var(--space-1);
+}
+
+#ui-panel h1 {
+    font-size: var(--font-lg);
+    line-height: 18px;
+}
+
+.panel-subtitle {
+    line-height: 14px;
+}
+
+#charter-hud {
+    margin: 0 0 var(--space-1);
+    padding: var(--space-1);
+}
+
+#charter-hud > .stat {
+    margin: 0;
+    padding: 0 var(--space-1);
+    line-height: 16px;
+}
+
+.charter-bar {
+    height: 5px;
+    margin-top: 2px;
+}
+
+#onboarding-checklist {
+    margin-top: 2px;
+    line-height: 14px;
+}
+
+#onboarding-checklist summary {
+    line-height: 14px;
+}
+
+#onboarding-steps {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0 var(--space-2);
+    margin: 2px 0;
+    line-height: 15px;
+    list-style-position: inside;
+}
+
+#onboarding-charter {
+    margin: 2px 0;
+    line-height: 14px;
+}
+
+#onboarding-dismiss {
+    padding: 0 var(--space-1);
+    margin: 2px 0 0;
+    line-height: 14px;
+}
+
+#ui-panel > .stat {
+    margin: 1px 0;
+    padding: 0 3px;
+    line-height: 16px;
+}
+
+#ui-panel > h2 {
+    margin: var(--space-1) 0 0;
+    font-size: var(--font-sm);
+    line-height: 16px;
+}
+
+#selected-system {
+    margin-top: var(--space-1);
+}
+
+.system-stats {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0 var(--space-2);
+}
+
+.system-stats .stat {
+    margin: 0;
+    padding: 0 2px;
+    line-height: 16px;
+}
+
+.system-goods {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--space-2);
+    margin-top: var(--space-1);
+}
+
+.system-goods h3 {
+    margin: 0 0 2px;
+    font-size: var(--font-xs);
+    line-height: 14px;
+}
+
+.goods-list {
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+}
+
+.good-chip {
+    display: block;
+    padding: 0 2px;
+    font-size: var(--font-xs);
+    line-height: 15px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+#best-trades {
+    margin-top: var(--space-1);
+}
+
+#best-trades h3 {
+    margin: 0 0 2px;
+}
+
+#btn-plan-from {
+    width: 100%;
+    margin: var(--space-1) 0;
+    padding: var(--space-1);
+}
+
+.panel-section {
+    margin-top: var(--space-1);
+    padding-top: 2px;
+    border-top: 1px solid #003300;
+}
+
+.panel-section > summary {
+    cursor: pointer;
+    color: var(--color-cyan);
+    font-size: var(--font-sm);
+    line-height: 18px;
+    list-style: none;
+}
+
+.panel-section > summary::-webkit-details-marker {
+    display: none;
+}
+
+.panel-section > summary::before {
+    content: '▸ ';
+}
+
+.panel-section[open] > summary::before {
+    content: '▾ ';
+}
+
+.panel-section h3 {
+    margin: var(--space-1) 0 2px;
+    font-size: var(--font-xs);
+    line-height: 15px;
+}
+
+.action-buttons {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 2px;
+}
+
+.action-buttons button {
+    margin: 0;
+    padding: 2px var(--space-1);
+    font-size: var(--font-xs);
+    line-height: 15px;
+    white-space: nowrap;
+}
+
+.empty-note {
+    margin: 2px 0;
+    color: #666;
+    line-height: 15px;
+}
+
+.exclusive-badge {
+    color: #ff0;
+}
+
+.status-active {
+    color: #0f0;
+}
+
+.status-idle {
+    color: #f80;
+}
+
+#route-form-advanced {
+    margin-top: var(--space-1);
+}

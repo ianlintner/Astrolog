@@ -82,108 +82,153 @@
                     Plan route from here
                 </button>
 
-                <h2>Actions</h2>
-                <button id="btn-buy-depot" title="Cost: 4 000 credits">
-                    Buy Depot (<span data-price="depotCost">4 000</span>cr)
-                </button>
-                <button id="btn-buy-warehouse" title="Cost: 20 000 credits">
-                    Buy Warehouse (<span data-price="warehouseCost">20 000</span>cr)
-                </button>
-                <button id="btn-buy-vehicle" title="Cost: 240 000 credits">
-                    Buy Transport (<span data-price="vehicleCost">240 000</span>cr)
-                </button>
-                <button id="btn-buy-slot" title="Cost: 30 000 credits">
-                    Buy Port Slot (<span data-price="portSlotCost">30 000</span>cr)
-                </button>
-
                 <div id="route-preview" style="display: none"></div>
 
-                <details id="route-form-advanced">
-                    <summary>Manual route form</summary>
-                    <select id="route-from">
-                        <option value="">From System...</option>
-                    </select>
-                    <select id="route-to">
-                        <option value="">To System...</option>
-                    </select>
-                    <select id="route-good">
-                        <option value="">Select Good...</option>
-                    </select>
-                    <select id="route-vehicle">
-                        <option value="">Select Vehicle...</option>
-                    </select>
-                    <button id="btn-create-route">Create Route</button>
+                <details
+                    class="panel-section"
+                    id="section-actions"
+                    data-panel-section="actions"
+                    data-default-open="true"
+                    open
+                >
+                    <summary>Actions</summary>
+                    <div class="action-buttons">
+                        <button id="btn-buy-depot" title="Cost: 4 000 credits">
+                            Buy Depot (<span data-price="depotCost">4 000</span>cr)
+                        </button>
+                        <button id="btn-buy-warehouse" title="Cost: 20 000 credits">
+                            Buy Warehouse (<span data-price="warehouseCost">20 000</span>cr)
+                        </button>
+                        <button id="btn-buy-vehicle" title="Cost: 240 000 credits">
+                            Buy Transport (<span data-price="vehicleCost">240 000</span>cr)
+                        </button>
+                        <button id="btn-buy-slot" title="Cost: 30 000 credits">
+                            Buy Port Slot (<span data-price="portSlotCost">30 000</span>cr)
+                        </button>
+                    </div>
                 </details>
 
-                <h3>Trade Rights Management</h3>
-                <p class="hint">
-                    Purchase exclusive rights to prevent AI competitors from using a route. Costs
-                    <span data-price="exclusiveRightsCost">150 000</span>cr upfront +
-                    <span data-price="tradeRightsMaintenancePerDay">2 000</span>cr/day maintenance.
-                </p>
-                <select id="exclusive-route">
-                    <option value="">Select Your Route...</option>
-                </select>
-                <button id="btn-buy-exclusive">
-                    Buy Exclusive Rights (<span data-price="exclusiveRightsCost">150 000</span>cr)
-                </button>
-
-                <h2>Your Assets</h2>
-                <div class="stat clearfix">
-                    <span class="stat-label">Vehicles:</span>
-                    <span class="stat-value" id="vehicle-count">0</span>
-                </div>
-                <div class="stat clearfix">
-                    <span class="stat-label">Depots:</span>
-                    <span class="stat-value" id="depot-count">0</span>
-                </div>
-                <div class="stat clearfix">
-                    <span class="stat-label">Warehouses:</span>
-                    <span class="stat-value" id="warehouse-count">0</span>
-                </div>
-                <div class="stat clearfix">
-                    <span class="stat-label">Active Routes:</span>
-                    <span class="stat-value" id="route-count">0</span>
-                </div>
-                <div class="stat clearfix">
-                    <span class="stat-label">Trade Rights:</span>
-                    <span class="stat-value" id="trade-rights-count">0</span>
-                </div>
-                <div class="stat clearfix">
-                    <span class="stat-label">Daily Maintenance:</span>
-                    <span class="stat-value" id="maintenance-cost">0</span>
-                </div>
-
-                <h3>Active Routes</h3>
-                <div class="route-list" id="route-list">
-                    <p class="muted-text">No active routes</p>
-                </div>
-
-                <h3>Your Vehicles</h3>
-                <div class="vehicle-list" id="vehicle-list">
-                    <p class="muted-text">No vehicles</p>
-                </div>
-
-                <h2>AI Competitors</h2>
-                <div id="ai-competitors">
-                    <p class="muted-text">Loading...</p>
-                </div>
-
-                <h2>Game Management</h2>
-                <p class="hint">
-                    Game auto-saves every 30 seconds. Use the buttons below to manually save or
-                    start a new game.
-                </p>
-                <button id="btn-save-game" title="Save your current game progress">
-                    💾 Save Game
-                </button>
-                <button
-                    id="btn-reset-game"
-                    class="danger-button"
-                    title="Start a new game (current progress will be lost)"
+                <details
+                    class="panel-section"
+                    id="section-routes"
+                    data-panel-section="routes"
+                    data-default-open="true"
+                    open
                 >
-                    🗑️ New Game
-                </button>
+                    <summary>Routes &amp; trade rights</summary>
+                    <details id="route-form-advanced">
+                        <summary>Manual route form</summary>
+                        <select id="route-from">
+                            <option value="">From System...</option>
+                        </select>
+                        <select id="route-to">
+                            <option value="">To System...</option>
+                        </select>
+                        <select id="route-good">
+                            <option value="">Select Good...</option>
+                        </select>
+                        <select id="route-vehicle">
+                            <option value="">Select Vehicle...</option>
+                        </select>
+                        <button id="btn-create-route">Create Route</button>
+                    </details>
+
+                    <h3>Trade Rights Management</h3>
+                    <p class="hint">
+                        Purchase exclusive rights to prevent AI competitors from using a route.
+                        Costs
+                        <span data-price="exclusiveRightsCost">150 000</span>cr upfront +
+                        <span data-price="tradeRightsMaintenancePerDay">2 000</span>cr/day
+                        maintenance.
+                    </p>
+                    <select id="exclusive-route">
+                        <option value="">Select Your Route...</option>
+                    </select>
+                    <button id="btn-buy-exclusive">
+                        Buy Exclusive Rights (<span data-price="exclusiveRightsCost">150 000</span
+                        >cr)
+                    </button>
+                </details>
+
+                <details
+                    class="panel-section"
+                    id="section-assets"
+                    data-panel-section="assets"
+                    data-default-open="true"
+                    open
+                >
+                    <summary>Your Assets</summary>
+                    <div class="stat clearfix">
+                        <span class="stat-label">Vehicles:</span>
+                        <span class="stat-value" id="vehicle-count">0</span>
+                    </div>
+                    <div class="stat clearfix">
+                        <span class="stat-label">Depots:</span>
+                        <span class="stat-value" id="depot-count">0</span>
+                    </div>
+                    <div class="stat clearfix">
+                        <span class="stat-label">Warehouses:</span>
+                        <span class="stat-value" id="warehouse-count">0</span>
+                    </div>
+                    <div class="stat clearfix">
+                        <span class="stat-label">Active Routes:</span>
+                        <span class="stat-value" id="route-count">0</span>
+                    </div>
+                    <div class="stat clearfix">
+                        <span class="stat-label">Trade Rights:</span>
+                        <span class="stat-value" id="trade-rights-count">0</span>
+                    </div>
+                    <div class="stat clearfix">
+                        <span class="stat-label">Daily Maintenance:</span>
+                        <span class="stat-value" id="maintenance-cost">0</span>
+                    </div>
+
+                    <h3>Active Routes</h3>
+                    <div class="route-list" id="route-list">
+                        <p class="muted-text">No active routes</p>
+                    </div>
+
+                    <h3>Your Vehicles</h3>
+                    <div class="vehicle-list" id="vehicle-list">
+                        <p class="muted-text">No vehicles</p>
+                    </div>
+                </details>
+
+                <details
+                    class="panel-section"
+                    id="section-competitors"
+                    data-panel-section="competitors"
+                    data-default-open="false"
+                >
+                    <summary>AI Competitors</summary>
+                    <div id="ai-competitors">
+                        <p class="muted-text">Loading...</p>
+                    </div>
+                </details>
+
+                <details
+                    class="panel-section"
+                    id="section-management"
+                    data-panel-section="management"
+                    data-default-open="true"
+                    open
+                >
+                    <summary>Game Management</summary>
+                    <p class="hint">
+                        Game auto-saves every 30 seconds. Use the buttons below to manually save or
+                        start a new game.
+                    </p>
+                    <button id="btn-save-game" title="Save your current game progress">
+                        💾 Save Game
+                    </button>
+                    <button
+                        id="btn-reset-game"
+                        class="danger-button"
+                        title="Start a new game (current progress will be lost)"
+                    >
+                        🗑️ New Game
+                    </button>
+                </details>
             </div>
         </div>
 
