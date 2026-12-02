@@ -152,17 +152,18 @@ test('phone layout: full-width canvas, contained overlays and bottom drawer', as
 
     await toggle.click();
     await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    const expanded = await page.locator('#ui-panel').boundingBox();
-    expect(expanded.height).toBeGreaterThan(collapsed.height + 100);
+    await expect
+        .poll(() => page.locator('#ui-panel').evaluate((el) => el.getBoundingClientRect().height))
+        .toBeGreaterThan(collapsed.height + 100);
     expect(await noHorizontalOverflow(page), 'overflow with drawer open').toBe(true);
     await page.locator('#btn-plan-from').scrollIntoViewIfNeeded();
     await shot(page, 'look-drawer-390.png');
 
     await toggle.click();
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    expect((await page.locator('#ui-panel').boundingBox()).height).toBeLessThan(
-        expanded.height - 100
-    );
+    await expect
+        .poll(() => page.locator('#ui-panel').evaluate((el) => el.getBoundingClientRect().height))
+        .toBeLessThan(collapsed.height + 10);
     expect(errors, `page/console errors: ${errors.join('; ')}`).toEqual([]);
 });
 
@@ -177,30 +178,28 @@ test('phone layout: start a route by tapping the map and confirm it', async ({ p
 
     // Pick a profitable pair with depots at both ends, then frame both on the
     // map so the entire flow happens through touch input on the phone layout.
-    const pair = await page.evaluate(() => {
+    const pair = await page.evaluate(async () => {
         const game = window.__astrolog;
         const { starSystemManager, gameState, renderer } = game;
+        const { previewRoute } = await import('/astrolog/src/modules/Planner.js');
         for (const from of starSystemManager.starSystems) {
             for (const to of starSystemManager.starSystems) {
                 if (from.id === to.id || !starSystemManager.findPath(from.id, to.id)) continue;
-                for (const exp of from.exports) {
-                    const imp = to.imports.find((good) => good.id === exp.id);
-                    if (!imp || imp.price <= exp.price) continue;
-                    gameState.addDepot(from.id);
-                    gameState.addDepot(to.id);
-                    renderer.camera.zoom = 0.5;
-                    renderer.centerCamera((from.x + to.x) / 2, (from.y + to.y) / 2);
-                    game.uiManager.updateAll();
-                    const rect = game.canvas.getBoundingClientRect();
-                    const a = renderer.worldToScreen(from.x, from.y);
-                    const b = renderer.worldToScreen(to.x, to.y);
-                    const point = (p) => ({ x: rect.left + p.x, y: rect.top + p.y });
-                    const start = point(a);
-                    const end = point(b);
-                    const visible = (p) => p.x >= 12 && p.x <= 378 && p.y >= 12 && p.y <= 770;
-                    if (visible(start) && visible(end)) {
-                        return { from: from.id, to: to.id, name: from.name, start, end };
-                    }
+                gameState.addDepot(from.id);
+                gameState.addDepot(to.id);
+                if (!previewRoute(game.plannerCtx, from.id, to.id).ok) continue;
+                renderer.camera.zoom = 0.5;
+                renderer.centerCamera((from.x + to.x) / 2, (from.y + to.y) / 2);
+                game.uiManager.updateAll();
+                const rect = game.canvas.getBoundingClientRect();
+                const a = renderer.worldToScreen(from.x, from.y);
+                const b = renderer.worldToScreen(to.x, to.y);
+                const point = (p) => ({ x: rect.left + p.x, y: rect.top + p.y });
+                const start = point(a);
+                const end = point(b);
+                const visible = (p) => p.x >= 12 && p.x <= 378 && p.y >= 12 && p.y <= 770;
+                if (visible(start) && visible(end)) {
+                    return { from: from.id, to: to.id, name: from.name, start, end };
                 }
             }
         }
@@ -212,18 +211,31 @@ test('phone layout: start a route by tapping the map and confirm it', async ({ p
     await expect(page.locator('#selected-system')).toContainText(pair.name);
     // Selecting a system peeks the drawer so the map stays usable.
     await expect(page.locator('#drawer-toggle')).toHaveAttribute('aria-expanded', 'false');
+    await expect
+        .poll(() => page.locator('#ui-panel').evaluate((el) => el.getBoundingClientRect().height))
+        .toBeLessThan(70);
 
     // Open the drawer only to press Plan from here; planning peeks it again.
     await page.locator('#drawer-toggle').click();
+    await expect
+        .poll(() => page.locator('#ui-panel').evaluate((el) => el.getBoundingClientRect().height))
+        .toBeGreaterThan(300);
     await page.locator('#btn-plan-from').click();
     await expect(page.locator('#route-preview')).toContainText('click the destination');
     await expect(page.locator('#drawer-toggle')).toHaveAttribute('aria-expanded', 'false');
+    // Wait out the drawer's close transition so the destination tap hits the map.
+    await expect
+        .poll(() => page.locator('#ui-panel').evaluate((el) => el.getBoundingClientRect().height))
+        .toBeLessThan(70);
 
     await page.touchscreen.tap(pair.end.x, pair.end.y);
     // Preview opens the drawer so the route can be confirmed.
     await expect(page.locator('#drawer-toggle')).toHaveAttribute('aria-expanded', 'true');
     const preview = page.locator('#route-preview');
     await expect(preview).toContainText('days/trip');
+    await expect
+        .poll(() => page.locator('#ui-panel').evaluate((el) => el.getBoundingClientRect().height))
+        .toBeGreaterThan(300);
     await page.locator('#btn-plan-create').scrollIntoViewIfNeeded();
     await page.locator('#btn-plan-create').click();
     await expect(preview).toBeHidden();
