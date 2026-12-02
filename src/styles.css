@@ -664,6 +664,28 @@ button:active {
     font-size: var(--font-xs);
 }
 
+#btn-mute {
+    position: fixed;
+    top: var(--space-2);
+    right: 442px;
+    min-width: 36px;
+    min-height: 28px;
+    background: #003300;
+    color: var(--color-green);
+    border: 1px solid var(--color-green);
+    padding: var(--space-1);
+    cursor: pointer;
+    z-index: 1500;
+    font-family: var(--font-mono);
+    font-size: var(--font-base);
+    line-height: 18px;
+}
+
+#btn-mute[aria-pressed='true'] {
+    color: var(--color-green-soft);
+    background: #001a00;
+}
+
 #help-button:hover {
     background: #005500;
 }
@@ -982,6 +1004,15 @@ button:active {
         min-width: 44px;
         min-height: 44px;
         padding: var(--space-2);
+    }
+
+    #btn-mute {
+        top: var(--space-2);
+        right: 82px;
+        min-width: 44px;
+        min-height: 44px;
+        padding: var(--space-2);
+        font-size: var(--font-lg);
     }
 
     .modal-content {

@@ -1,0 +1,125 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+    MUTE_KEY,
+    SFX_RECIPES,
+    createAudio,
+    readMuted,
+    writeMuted,
+} from '../../src/modules/Audio.js';
+
+function memoryStorage() {
+    const map = new Map();
+    return {
+        getItem: (key) => map.get(key) ?? null,
+        setItem: (key, value) => map.set(key, value),
+    };
+}
+
+test('mute persistence round-trip', () => {
+    const storage = memoryStorage();
+    assert.equal(readMuted(storage), false);
+    writeMuted(storage, true);
+    assert.equal(readMuted(storage), true);
+    writeMuted(storage, false);
+    assert.equal(readMuted(storage), false);
+    assert.equal(storage.getItem(MUTE_KEY), '0');
+});
+
+test('default mute when unset, missing storage and throwing storage', () => {
+    assert.equal(readMuted(memoryStorage()), false);
+    assert.equal(readMuted(null), false);
+    const throwing = {
+        getItem() {
+            throw new Error('blocked');
+        },
+        setItem() {
+            throw new Error('blocked');
+        },
+    };
+    assert.equal(readMuted(throwing), false);
+    assert.doesNotThrow(() => writeMuted(throwing, true));
+    assert.doesNotThrow(() => writeMuted(null, false));
+});
+
+test('createAudio reflects persisted mute and tolerates blocked storage', () => {
+    const storage = memoryStorage();
+    writeMuted(storage, true);
+    const audio = createAudio({ storage });
+    assert.equal(audio.isMuted(), true);
+    assert.doesNotThrow(() => audio.play('delivery'));
+    audio.setMuted(false);
+    assert.equal(audio.isMuted(), false);
+    assert.equal(readMuted(storage), false);
+    const blocked = createAudio({ storage: null });
+    assert.doesNotThrow(() => blocked.setMuted(true));
+    assert.equal(blocked.isMuted(), true);
+});
+
+test('recipe table covers all six SFX events', () => {
+    const expected = ['delivery', 'purchase', 'route', 'error', 'win', 'lose'];
+    assert.deepEqual(Object.keys(SFX_RECIPES).sort(), expected.sort());
+    for (const name of expected) {
+        const recipe = SFX_RECIPES[name];
+        assert.ok(recipe.type, `${name} needs an oscillator type`);
+        assert.ok(recipe.from > 0, `${name} needs a start frequency`);
+        assert.ok(recipe.to > 0, `${name} needs an end frequency`);
+        assert.ok(recipe.duration > 0, `${name} needs a duration`);
+    }
+});
+
+test('importing Audio.js constructs no AudioContext', async () => {
+    // The module is already loaded by the static import above: stub the
+    // constructors now and exercise a fresh import and a fresh controller.
+    let constructed = 0;
+    const Fake = class {
+        constructor() {
+            constructed += 1;
+            this.state = 'running';
+            this.currentTime = 0;
+            this.destination = {};
+        }
+        createGain() {
+            return {
+                gain: {
+                    value: 0,
+                    setValueAtTime() {},
+                    exponentialRampToValueAtTime() {},
+                },
+                connect() {},
+            };
+        }
+        createOscillator() {
+            return {
+                type: 'sine',
+                frequency: {
+                    setValueAtTime() {},
+                    exponentialRampToValueAtTime() {},
+                },
+                connect() {},
+                start() {},
+                stop() {},
+            };
+        }
+        resume() {
+            return Promise.resolve();
+        }
+    };
+    globalThis.AudioContext = Fake;
+    globalThis.webkitAudioContext = Fake;
+    try {
+        await import('../../src/modules/Audio.js?fresh');
+        assert.equal(constructed, 0, 'module import must not construct AudioContext');
+        const audio = createAudio({ storage: memoryStorage() });
+        assert.equal(constructed, 0, 'createAudio must stay lazy');
+        audio.play('delivery');
+        assert.equal(constructed, 0, 'play before unlock must stay silent');
+        audio.unlock();
+        assert.equal(constructed, 1, 'unlock constructs exactly one context');
+        audio.unlock();
+        assert.equal(constructed, 1, 'repeated unlock reuses the context');
+    } finally {
+        delete globalThis.AudioContext;
+        delete globalThis.webkitAudioContext;
+    }
+});
