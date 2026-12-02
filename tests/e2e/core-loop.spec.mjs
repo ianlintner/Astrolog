@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { freezeClock } from './clock.mjs';
 import { shot } from './shots.mjs';
 
 const URL = '/astrolog/?seed=42&test=1';
@@ -31,6 +32,11 @@ test('core loop: seed, build a route, advance time, save and reset', async ({ pa
     await page.waitForFunction(
         () => window.__astrolog?.starSystemManager?.starSystems?.length === 100
     );
+
+    // The installed clock otherwise keeps running in real time, so a day could
+    // tick between a snapshot and the Save click or reload checks further down.
+    // Frozen, only the runFor() below advances the game.
+    await freezeClock(page);
 
     const welcome = page.locator('#welcome-modal');
     await expect(welcome).toBeVisible();
@@ -231,6 +237,8 @@ test('manual route form inside <details> still creates a route', async ({ page }
     await page.waitForFunction(
         () => window.__astrolog?.starSystemManager?.starSystems?.length === 100
     );
+    // A day tick re-renders the dropdowns and can reset a half-made selection.
+    await freezeClock(page);
     await page.locator('#welcome-modal .start-button').click();
 
     // Give a profitable pair depots at both ends, then use only the dropdowns.
@@ -288,6 +296,8 @@ test('best trades from here and hover tooltip on the map', async ({ page }) => {
     await page.waitForFunction(
         () => window.__astrolog?.starSystemManager?.starSystems?.length === 100
     );
+    // A day tick re-renders the best-trades list under the hover and click steps.
+    await freezeClock(page);
     await page.locator('#welcome-modal .start-button').click();
 
     // The starting system is selected at boot: its best trades render once.

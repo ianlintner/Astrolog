@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { freezeClock } from './clock.mjs';
 import { shot } from './shots.mjs';
 
 const URL = '/astrolog/?seed=42&test=1';
@@ -23,6 +24,8 @@ async function startGame(page) {
     await page.waitForFunction(
         () => window.__astrolog?.starSystemManager?.starSystems?.length === 100
     );
+    // Exact-day assertions below: only runFor() may advance the game.
+    await freezeClock(page);
     await page.locator('#welcome-modal .start-button').click();
     await expect(page.locator('#welcome-modal')).toBeHidden();
 }
