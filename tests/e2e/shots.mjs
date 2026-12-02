@@ -15,5 +15,5 @@ export async function shot(page, name) {
         process.env.UPDATE_SCREENSHOTS === '1' ? 'docs/screenshots' : 'test-results/shots'
     );
     mkdirSync(dir, { recursive: true });
-    await page.screenshot({ path: resolve(dir, name) });
+    await page.screenshot({ path: resolve(dir, name), animations: 'disabled' });
 }
