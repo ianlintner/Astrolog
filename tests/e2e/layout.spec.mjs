@@ -47,6 +47,44 @@ test('layout: actionable panel block fits above the fold at 1280x720', async ({ 
     expect(errors, `page/console errors: ${errors.join('; ')}`).toEqual([]);
 });
 
+const selectStartingSystem = (page) =>
+    page.evaluate(() => {
+        const game = window.__astrolog;
+        game.uiManager.setSelectedSystem(
+            game.initialStartingSystem ?? game.starSystemManager.starSystems[0]
+        );
+    });
+
+test('layout: panel content stays inside the 1280px viewport', async ({ page }) => {
+    await startGame(page);
+    await selectStartingSystem(page);
+    await expect(page.locator('#selected-system')).toContainText('Population:');
+
+    const overflow = await page.evaluate(() => {
+        const panel = document.getElementById('ui-panel');
+        const bad = [];
+        for (const el of [panel, ...panel.querySelectorAll('*')]) {
+            const style = getComputedStyle(el);
+            if (style.display === 'none' || style.visibility === 'hidden') continue;
+            const rect = el.getBoundingClientRect();
+            if (rect.width === 0 || rect.height === 0) continue;
+            if (rect.right > window.innerWidth + 0.5 || rect.left < -0.5) {
+                bad.push(
+                    `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ''} [${Math.round(rect.left)},${Math.round(rect.right)}]`
+                );
+            }
+        }
+        return { bad, clientWidth: panel.clientWidth, scrollWidth: panel.scrollWidth };
+    });
+    expect(overflow.bad, `panel descendants outside 1280px: ${overflow.bad.join('; ')}`).toEqual(
+        []
+    );
+    expect(
+        overflow.scrollWidth,
+        `#ui-panel scrollWidth ${overflow.scrollWidth} > clientWidth ${overflow.clientWidth}`
+    ).toBeLessThanOrEqual(overflow.clientWidth);
+});
+
 test('layout: collapsed sections open on click and remember their state', async ({ page }) => {
     await startGame(page);
 

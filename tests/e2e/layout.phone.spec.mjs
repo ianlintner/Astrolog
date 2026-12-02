@@ -112,6 +112,48 @@ test('phone touch: tap selects, drag pans, pinch zooms', async ({ page }) => {
 const noHorizontalOverflow = (page) =>
     page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 
+test('phone layout: drawer handle and hints stay inside the viewport', async ({ page }) => {
+    await boot(page);
+
+    const boxes = await page.evaluate(() => {
+        const box = (selector) => {
+            const r = document.querySelector(selector).getBoundingClientRect();
+            return { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
+        };
+        const canvas = document.getElementById('gameCanvas');
+        const canvasRect = canvas.getBoundingClientRect();
+        const ctx = canvas.getContext('2d');
+        ctx.font = '12px "Courier New", monospace';
+        const renderer = window.__astrolog.renderer;
+        const text = renderer.touchMode
+            ? 'Drag to pan | Pinch to zoom | Tap a system'
+            : 'Drag to pan | Scroll to zoom | Click systems to select';
+        return {
+            handle: box('#drawer-handle'),
+            toggle: box('#drawer-toggle'),
+            help: box('#help-button'),
+            hint: {
+                left: canvasRect.left + 10,
+                right: canvasRect.left + 10 + ctx.measureText(text).width,
+            },
+        };
+    });
+    for (const [name, box] of Object.entries({ handle: boxes.handle, toggle: boxes.toggle })) {
+        expect(box.left, `${name} left ${box.left}`).toBeGreaterThanOrEqual(-0.5);
+        expect(box.right, `${name} right ${box.right}`).toBeLessThanOrEqual(390.5);
+        expect(box.top, `${name} top ${box.top}`).toBeGreaterThanOrEqual(-0.5);
+        expect(box.bottom, `${name} bottom ${box.bottom}`).toBeLessThanOrEqual(844.5);
+    }
+    const instructions = await page.evaluate(() =>
+        window.__astrolog.renderer.renderInstructions.toString()
+    );
+    const touchHint = instructions.toLowerCase();
+    expect(touchHint).toContain('pinch to zoom');
+    expect(touchHint).toContain('tap a system');
+    expect(instructions).toContain('this.touchMode');
+    expect(boxes.hint.right, `hint right ${boxes.hint.right}`).toBeLessThan(boxes.help.left);
+});
+
 test('phone layout: full-width canvas, contained overlays and bottom drawer', async ({ page }) => {
     const errors = [];
     page.on('console', (msg) => {
