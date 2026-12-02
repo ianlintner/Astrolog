@@ -92,6 +92,10 @@ export class Renderer {
         this.camera.zoom = next;
         this.camera.x = focal.x - world.x * next;
         this.camera.y = focal.y - world.y * next;
+        // updateCamera() runs every frame and eases x/y toward these targets;
+        // without syncing them the focal point drifts back on the next frame.
+        this.camera.targetX = this.camera.x;
+        this.camera.targetY = this.camera.y;
     }
 
     worldToScreen(worldX, worldY) {

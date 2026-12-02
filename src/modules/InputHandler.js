@@ -15,7 +15,6 @@ export class InputHandler {
         this.pointers = new Map();
         this.dragStart = null;
         this.pinchStartDistance = null;
-        this.pinchFocal = null;
         this.hadPinch = false;
 
         this.setupEventListeners();
@@ -95,7 +94,6 @@ export class InputHandler {
         } else if (this.pointers.size === 2) {
             const [a, b] = this.activePointers();
             this.pinchStartDistance = pointerDistance(a, b);
-            this.pinchFocal = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
             this.hadPinch = true;
             this.dragStart = null;
         }
@@ -196,10 +194,7 @@ export class InputHandler {
             }
         }
 
-        if (this.pointers.size < 2) {
-            this.pinchStartDistance = null;
-            this.pinchFocal = null;
-        }
+        if (this.pointers.size < 2) this.pinchStartDistance = null;
         if (this.pointers.size === 0) this.hadPinch = false;
         this.dragStart = null;
         // Do not hide the tooltip here: pointerleave/wheel already manage it.
