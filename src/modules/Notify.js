@@ -3,6 +3,7 @@
 // All DOM access happens inside the exported browser functions, on call.
 
 const DEFAULT_DURATION = 3000;
+const EXIT_MS = 160;
 const KINDS = new Set(['info', 'success', 'error']);
 const MAX_TOASTS = 5;
 
@@ -46,18 +47,24 @@ function ensureToastContainer() {
     return container;
 }
 
-function removeToastNode(id) {
-    document.getElementById(`toast-${id}`)?.remove();
+export function dismissToast(id) {
+    const removed = queue.remove(id);
+    if (!removed) return;
+    const node = document.getElementById(`toast-${id}`);
     const timer = timers.get(id);
     if (timer !== undefined) {
         clearTimeout(timer);
         timers.delete(id);
     }
-}
-
-export function dismissToast(id) {
-    queue.remove(id);
-    removeToastNode(id);
+    if (!node) return;
+    // Short CSS exit only; the DOM node is removed on a bounded timer, never
+    // by animationend, so dismissal cannot be delayed by a dropped animation.
+    node.classList.add('toast-leaving');
+    const exitTimer = setTimeout(() => {
+        node.remove();
+        timers.delete(id);
+    }, EXIT_MS);
+    timers.set(id, exitTimer);
 }
 
 export function toast(message, kind = 'info', ms = DEFAULT_DURATION) {

@@ -402,6 +402,116 @@ select option {
     animation: credits-pulse 600ms ease-out;
 }
 
+/* AS-FEEL:2 - snappy, CSS-only feedback. Animations only ever move from
+   transparent/offset to the existing visible state; display stays owned by
+   JavaScript, so an interrupted animation can never hide an overlay. */
+@keyframes overlay-in {
+    from {
+        opacity: 0;
+    }
+    to {
+        opacity: 1;
+    }
+}
+
+@keyframes modal-in {
+    from {
+        opacity: 0;
+        transform: translateY(-8px) scale(0.97);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
+}
+
+@keyframes toast-in {
+    from {
+        opacity: 0;
+        transform: translateX(-12px);
+    }
+    to {
+        opacity: 1;
+        transform: translateX(0);
+    }
+}
+
+@keyframes toast-out {
+    from {
+        opacity: 1;
+        transform: translateX(0);
+    }
+    to {
+        opacity: 0;
+        transform: translateX(-12px);
+    }
+}
+
+@keyframes purchase-pulse {
+    0% {
+        box-shadow: 0 0 0 0 var(--color-green);
+    }
+    60% {
+        box-shadow: 0 0 12px 3px var(--color-green);
+    }
+    100% {
+        box-shadow: 0 0 0 0 transparent;
+    }
+}
+
+#welcome-modal,
+#charter-overlay,
+#confirm-modal {
+    animation: overlay-in 160ms ease-out;
+}
+
+#welcome-modal .modal-content,
+#charter-overlay .modal-content,
+#confirm-modal .modal-content {
+    animation: modal-in 180ms ease-out;
+}
+
+.toast {
+    animation: toast-in 160ms ease-out;
+}
+
+.toast.toast-leaving {
+    animation: toast-out 160ms ease-in forwards;
+}
+
+.purchase-pulse {
+    animation: purchase-pulse 200ms ease-out;
+}
+
+button {
+    transition: transform 120ms ease-out;
+}
+
+button:active {
+    transform: scale(0.97);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #welcome-modal,
+    #charter-overlay,
+    #confirm-modal,
+    #welcome-modal .modal-content,
+    #charter-overlay .modal-content,
+    #confirm-modal .modal-content,
+    .toast,
+    .toast.toast-leaving,
+    .purchase-pulse,
+    #credits.credits-pulse {
+        animation: none;
+    }
+
+    button,
+    button:active {
+        transition-duration: 0s;
+        transform: none;
+    }
+}
+
 #onboarding-checklist {
     margin-top: var(--space-2);
     font-size: var(--font-xs);

@@ -1,6 +1,7 @@
 // UIManager.js - UI panel management
 import { BALANCE } from './balance.js';
 import { confirmAction, toast } from './Notify.js';
+import { pulse } from './Feedback.js';
 import { DayCache } from './DayCache.js';
 import { hoverDetails, hoverHtml } from './HoverTooltip.js';
 import {
@@ -151,20 +152,24 @@ export class UIManager {
     }
 
     setupButtonListeners() {
-        document.getElementById('btn-buy-depot').addEventListener('click', () => this.buyDepot());
+        document
+            .getElementById('btn-buy-depot')
+            .addEventListener('click', (event) => this.buyDepot(event.currentTarget));
         document
             .getElementById('btn-buy-warehouse')
-            .addEventListener('click', () => this.buyWarehouse());
+            .addEventListener('click', (event) => this.buyWarehouse(event.currentTarget));
         document
             .getElementById('btn-buy-vehicle')
-            .addEventListener('click', () => this.buyVehicle());
-        document.getElementById('btn-buy-slot').addEventListener('click', () => this.buyPortSlot());
+            .addEventListener('click', (event) => this.buyVehicle(event.currentTarget));
+        document
+            .getElementById('btn-buy-slot')
+            .addEventListener('click', (event) => this.buyPortSlot(event.currentTarget));
         document
             .getElementById('btn-create-route')
-            .addEventListener('click', () => this.createRoute());
+            .addEventListener('click', (event) => this.createRoute(event.currentTarget));
         document
             .getElementById('btn-buy-exclusive')
-            .addEventListener('click', () => this.buyExclusiveRights());
+            .addEventListener('click', (event) => this.buyExclusiveRights(event.currentTarget));
     }
 
     // One delegated listener survives the route list being re-rendered.
@@ -213,7 +218,7 @@ export class UIManager {
         this.updateRouteSelectors();
     }
 
-    buyDepot() {
+    buyDepot(button) {
         if (!this.selectedSystem) {
             toast('Please select a star system first', 'error');
             return;
@@ -227,9 +232,10 @@ export class UIManager {
         toast(`Depot purchased at ${this.selectedSystem.name}.`, 'success');
         this.notifyOnboarding('depot', { depotCount: this.gameState.getTotalDepots() });
         this.updateAll();
+        pulse(button);
     }
 
-    buyWarehouse() {
+    buyWarehouse(button) {
         if (!this.selectedSystem) {
             toast('Please select a star system first', 'error');
             return;
@@ -242,9 +248,10 @@ export class UIManager {
         this.gameState.addWarehouse(this.selectedSystem.id);
         toast(`Warehouse built at ${this.selectedSystem.name}.`, 'success');
         this.updateAll();
+        pulse(button);
     }
 
-    buyVehicle() {
+    buyVehicle(button) {
         if (!this.gameState.spend(BALANCE.vehicleCost)) {
             toast('Not enough credits!', 'error');
             return;
@@ -254,9 +261,10 @@ export class UIManager {
         toast(`Transport purchased: ${vehicle.name} is now Idle.`, 'success');
         this.notifyOnboarding('freighter', { vehicleCount: this.vehicleManager.getCount() });
         this.updateAll();
+        pulse(button);
     }
 
-    buyPortSlot() {
+    buyPortSlot(button) {
         if (!this.selectedSystem) {
             toast('Please select a star system first', 'error');
             return;
@@ -269,9 +277,10 @@ export class UIManager {
         this.gameState.addPortSlot(this.selectedSystem.id);
         toast(`Port slot added at ${this.selectedSystem.name}.`, 'success');
         this.updateAll();
+        pulse(button);
     }
 
-    createRoute() {
+    createRoute(button) {
         const fromId = parseInt(document.getElementById('route-from').value);
         const toId = parseInt(document.getElementById('route-to').value);
         const goodId = document.getElementById('route-good').value;
@@ -295,6 +304,7 @@ export class UIManager {
         toast(`Route created: ${from} → ${to} (${good})`, 'success');
         this.notifyOnboarding('route', { routeId: result.route.id });
         this.updateAll();
+        pulse(button);
     }
 
     updateAll() {
@@ -477,7 +487,7 @@ export class UIManager {
         this.tooltip.style.display = 'none';
     }
 
-    buyExclusiveRights() {
+    buyExclusiveRights(button) {
         const routeIdStr = document.getElementById('exclusive-route').value;
         if (!routeIdStr) {
             toast('Please select a route', 'error');
@@ -497,6 +507,7 @@ export class UIManager {
             'success'
         );
         this.updateAll();
+        pulse(button);
     }
 
     updateExclusiveRouteSelector() {
