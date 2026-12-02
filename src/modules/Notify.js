@@ -48,8 +48,9 @@ function ensureToastContainer() {
 }
 
 export function dismissToast(id) {
-    const removed = queue.remove(id);
-    if (!removed) return;
+    // Evicted toasts have already been shifted out of the queue by queue.add();
+    // remove() is harmless there, but we must still clear their timer and node.
+    queue.remove(id);
     const node = document.getElementById(`toast-${id}`);
     const timer = timers.get(id);
     if (timer !== undefined) {

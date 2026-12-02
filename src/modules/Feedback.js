@@ -10,6 +10,10 @@ export function pulsePlan(element, cls, reducedMotion) {
     return Boolean(element?.classList) && !reducedMotion && Boolean(cls);
 }
 
+// One pending finish per element; a new pulse cancels the previous one so a
+// stale fallback timer cannot remove a newer pulse class early.
+const pendingFinishes = new WeakMap();
+
 /**
  * Re-trigger a one-shot animation class on an element. The class is removed
  * on animationend (with a short fallback for blocked/stopped animations), so
@@ -27,6 +31,8 @@ export function pulse(element, cls = PURCHASE_PULSE, fallbackMs = 250) {
         return;
     }
     const classList = element.classList;
+    // Cancel any in-flight finish so it cannot clear this pulse prematurely.
+    pendingFinishes.get(element)?.();
     classList.remove(cls);
     // Force a style flush so removing/re-adding always restarts the animation.
     void element.offsetWidth;
@@ -39,10 +45,14 @@ export function pulse(element, cls = PURCHASE_PULSE, fallbackMs = 250) {
         element.removeEventListener('animationend', onEnd);
         clearTimeout(timer);
         classList.remove(cls);
+        if (pendingFinishes.get(element) === finish) {
+            pendingFinishes.delete(element);
+        }
     };
     const onEnd = (event) => {
         if (event.target === element) finish();
     };
     element.addEventListener('animationend', onEnd);
     const timer = setTimeout(finish, fallbackMs);
+    pendingFinishes.set(element, finish);
 }

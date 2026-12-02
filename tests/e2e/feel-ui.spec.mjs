@@ -112,3 +112,32 @@ test('help button opens the welcome modal and its start button stays clickable',
     expect(consoleErrors, `console errors: ${consoleErrors.join('; ')}`).toEqual([]);
     expect(pageErrors, `page errors: ${pageErrors.join('; ')}`).toEqual([]);
 });
+
+test('evicted toasts are removed from the DOM, not left lingering', async ({ page }) => {
+    const { consoleErrors, pageErrors } = watchErrors(page);
+    await page.clock.install();
+    await loadGame(page);
+    await freezeClock(page);
+
+    // Fire more than MAX_TOASTS (5) in quick succession. Each eviction calls
+    // dismissToast() on an entry queue.add() already shifted out; the node
+    // must still be cleaned up on the bounded exit timer.
+    await page.evaluate(async () => {
+        const { toast } = await import('/astrolog/src/modules/Notify.js');
+        for (let i = 0; i < 8; i++) toast(`toast-${i}`, 'info', 3000);
+    });
+    // Evicted nodes keep a leaving class for EXIT_MS (160ms) before removal.
+    await expect(page.locator('#toasts .toast')).toHaveCount(8);
+    await expect(page.locator('#toasts .toast-leaving')).toHaveCount(3);
+
+    // Advance past the exit animation; the three evicted nodes must be gone.
+    await page.clock.runFor(200);
+    await expect(page.locator('#toasts .toast')).toHaveCount(5);
+    await expect(page.locator('#toasts .toast-leaving')).toHaveCount(0);
+
+    // The remaining five must dismiss on their own timers.
+    await page.clock.runFor(3100);
+    await expect(page.locator('#toasts .toast')).toHaveCount(0);
+    expect(consoleErrors, `console errors: ${consoleErrors.join('; ')}`).toEqual([]);
+    expect(pageErrors, `page errors: ${pageErrors.join('; ')}`).toEqual([]);
+});
