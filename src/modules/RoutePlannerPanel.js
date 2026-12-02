@@ -17,13 +17,14 @@ const escapeHtml = (text) =>
 export class RoutePlannerPanel {
     // ctx = Planner context ({ starSystemManager, gameState, vehicleManager, routeManager,
     // marketPressure }); getSelected() returns the selected system; onChange() refreshes the UI.
-    constructor({ ctx, renderer, getSelected, onChange, onRouteCreated, onStateChange }) {
+    constructor({ ctx, renderer, getSelected, onChange, onRouteCreated, onStateChange, onSfx }) {
         this.ctx = ctx;
         this.renderer = renderer;
         this.getSelected = getSelected;
         this.onChange = onChange ?? (() => {});
         this.onRouteCreated = onRouteCreated ?? (() => {});
         this.onStateChange = onStateChange ?? (() => {});
+        this.onSfx = onSfx ?? (() => {});
 
         this.state = 'idle';
         this.fromId = null;
@@ -131,6 +132,7 @@ export class RoutePlannerPanel {
         const option = preview.options.find((o) => o.good === this.goodId) ?? preview.options[0];
         if (!preview.ok || !option || !vehicle) {
             toast(preview.reason ?? 'Route cannot be created', 'error');
+            this.onSfx('error');
             return;
         }
         const result = this.ctx.routeManager.createRoute(
@@ -141,12 +143,14 @@ export class RoutePlannerPanel {
         );
         if (!result.success) {
             toast(result.error, 'error');
+            this.onSfx('error');
             return;
         }
         toast(
             `Route created: ${preview.fromName} → ${preview.toName} (${option.goodName})`,
             'success'
         );
+        this.onSfx('route');
         this.onRouteCreated(result.route.id);
         this.cancel();
         this.onChange();

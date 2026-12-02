@@ -21,7 +21,8 @@ export class UIManager {
         routeManager,
         aiCompetitorManager,
         charter,
-        marketPressure = null
+        marketPressure = null,
+        audio = null
     ) {
         this.gameState = gameState;
         this.starSystemManager = starSystemManager;
@@ -30,6 +31,7 @@ export class UIManager {
         this.aiCompetitorManager = aiCompetitorManager;
         this.charter = charter;
         this.marketPressure = marketPressure;
+        this.audio = audio;
         this.overlayOpen = false;
 
         this.selectedSystem = null;
@@ -138,6 +140,11 @@ export class UIManager {
         }
     }
 
+    // SFX are observational: no result, toast or economy value changes here.
+    sfx(name) {
+        this.audio?.play(name);
+    }
+
     formatNumber(value) {
         return Math.floor(value)
             .toString()
@@ -221,15 +228,18 @@ export class UIManager {
     buyDepot(button) {
         if (!this.selectedSystem) {
             toast('Please select a star system first', 'error');
+            this.sfx('error');
             return;
         }
         if (!this.gameState.spend(BALANCE.depotCost)) {
             toast('Not enough credits!', 'error');
+            this.sfx('error');
             return;
         }
 
         this.gameState.addDepot(this.selectedSystem.id);
         toast(`Depot purchased at ${this.selectedSystem.name}.`, 'success');
+        this.sfx('purchase');
         this.notifyOnboarding('depot', { depotCount: this.gameState.getTotalDepots() });
         this.updateAll();
         pulse(button);
@@ -238,15 +248,18 @@ export class UIManager {
     buyWarehouse(button) {
         if (!this.selectedSystem) {
             toast('Please select a star system first', 'error');
+            this.sfx('error');
             return;
         }
         if (!this.gameState.spend(BALANCE.warehouseCost)) {
             toast('Not enough credits!', 'error');
+            this.sfx('error');
             return;
         }
 
         this.gameState.addWarehouse(this.selectedSystem.id);
         toast(`Warehouse built at ${this.selectedSystem.name}.`, 'success');
+        this.sfx('purchase');
         this.updateAll();
         pulse(button);
     }
@@ -254,11 +267,13 @@ export class UIManager {
     buyVehicle(button) {
         if (!this.gameState.spend(BALANCE.vehicleCost)) {
             toast('Not enough credits!', 'error');
+            this.sfx('error');
             return;
         }
 
         const vehicle = this.vehicleManager.createVehicle();
         toast(`Transport purchased: ${vehicle.name} is now Idle.`, 'success');
+        this.sfx('purchase');
         this.notifyOnboarding('freighter', { vehicleCount: this.vehicleManager.getCount() });
         this.updateAll();
         pulse(button);
@@ -267,15 +282,18 @@ export class UIManager {
     buyPortSlot(button) {
         if (!this.selectedSystem) {
             toast('Please select a star system first', 'error');
+            this.sfx('error');
             return;
         }
         if (!this.gameState.spend(BALANCE.portSlotCost)) {
             toast('Not enough credits!', 'error');
+            this.sfx('error');
             return;
         }
 
         this.gameState.addPortSlot(this.selectedSystem.id);
         toast(`Port slot added at ${this.selectedSystem.name}.`, 'success');
+        this.sfx('purchase');
         this.updateAll();
         pulse(button);
     }
@@ -288,6 +306,7 @@ export class UIManager {
 
         if (isNaN(fromId) || isNaN(toId) || !goodId || isNaN(vehicleId)) {
             toast('Please fill all route fields', 'error');
+            this.sfx('error');
             return;
         }
 
@@ -295,6 +314,7 @@ export class UIManager {
 
         if (!result.success) {
             toast(result.error, 'error');
+            this.sfx('error');
             return;
         }
 
@@ -302,6 +322,7 @@ export class UIManager {
         const to = this.starSystemManager.getSystem(toId)?.name ?? toId;
         const good = this.gameState.getGoodByName(goodId)?.name ?? goodId;
         toast(`Route created: ${from} → ${to} (${good})`, 'success');
+        this.sfx('route');
         this.notifyOnboarding('route', { routeId: result.route.id });
         this.updateAll();
         pulse(button);
@@ -491,6 +512,7 @@ export class UIManager {
         const routeIdStr = document.getElementById('exclusive-route').value;
         if (!routeIdStr) {
             toast('Please select a route', 'error');
+            this.sfx('error');
             return;
         }
         const routeId = parseInt(routeIdStr);
@@ -499,6 +521,7 @@ export class UIManager {
 
         if (!result.success) {
             toast(result.error, 'error');
+            this.sfx('error');
             return;
         }
 
@@ -506,6 +529,7 @@ export class UIManager {
             'Exclusive trade rights purchased! Rivals are evicted from this lane and cannot route it while you pay maintenance.',
             'success'
         );
+        this.sfx('purchase');
         this.updateAll();
         pulse(button);
     }

@@ -12,6 +12,7 @@ import { DayCache } from './modules/DayCache.js';
 import { AICompetitorManager } from './modules/AICompetitor.js';
 import { SaveManager } from './modules/SaveManager.js';
 import { Random, seedFromSearch } from './modules/Random.js';
+import { createAudio, defaultStorage } from './modules/Audio.js';
 import { Charter, isBetterResult, resultFrom } from './modules/Charter.js';
 import { Onboarding } from './modules/Onboarding.js';
 import { OnboardingPanel } from './modules/OnboardingPanel.js';
@@ -28,6 +29,14 @@ const BEST_RESULT_KEY = 'astrolog-best';
 class Game {
     constructor() {
         this.canvas = document.getElementById('gameCanvas');
+
+        // AS-FEEL:3 - synthesized SFX. createAudio only reads storage; the
+        // AudioContext is constructed on the first user gesture, never at load.
+        this.audio = createAudio({ storage: defaultStorage() });
+        const unlock = () => this.audio.unlock();
+        document.addEventListener('pointerdown', unlock, { once: true });
+        document.addEventListener('keydown', unlock, { once: true });
+        this.setupMuteButton();
 
         // Collapsible panel sections restore their saved open/closed state.
         this.panelSections = new PanelSections();
@@ -124,7 +133,8 @@ class Game {
             this.routeManager,
             this.aiCompetitorManager,
             this.charter,
-            this.marketPressure
+            this.marketPressure,
+            this.audio
         );
 
         // Pass save/reset functions to UI manager
@@ -166,6 +176,7 @@ class Game {
             },
             onRouteCreated: (routeId) => this.uiManager.notifyOnboarding('route', { routeId }),
             onStateChange: (step) => this.phoneDrawer.applyPlannerStep(step),
+            onSfx: (name) => this.audio.play(name),
         });
         this.uiManager.setPlanner(this.routePlanner);
 
@@ -223,6 +234,25 @@ class Game {
 
         // Auto-save every 30 seconds
         this.autoSaveInterval = setInterval(() => this.saveGame(), 30000);
+    }
+
+    // The mute toggle is visible from page load and persists separately from
+    // the save file. The button's own click also unlocks audio when muted off.
+    setupMuteButton() {
+        const button = document.getElementById('btn-mute');
+        if (!button) return;
+        const render = () => {
+            const muted = this.audio.isMuted();
+            button.setAttribute('aria-pressed', String(muted));
+            button.textContent = muted ? '🔇' : '🔊';
+            button.title = muted ? 'Unmute sound' : 'Mute sound';
+        };
+        render();
+        button.addEventListener('click', () => {
+            this.audio.unlock();
+            this.audio.setMuted(!this.audio.isMuted());
+            render();
+        });
     }
 
     startNewGame() {
@@ -313,6 +343,7 @@ class Game {
                 this.uiManager.notifyOnboarding('delivery', { routeId: delivery.routeId });
             }
             this.uiManager.pulseCredits();
+            this.audio.play('delivery');
         }
 
         this.uiManager.updateStats();
@@ -334,6 +365,7 @@ class Game {
         if (isBetterResult(result, best)) this.writeBestResult(result);
         this.saveGame();
         this.uiManager.showCharterOverlay(this.charter, this.readBestResult());
+        this.audio.play(this.charter.isWon ? 'win' : 'lose');
     }
 
     readBestResult() {
