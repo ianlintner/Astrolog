@@ -148,6 +148,13 @@ The GitHub Actions workflow runs automatically on:
     - Lint, format and `node:test` unit tests
     - Playwright core-loop at `/astrolog/` (Chromium)
 
+## Hosting
+
+The live game is served from the shared Cat Herding Games hub at
+https://games.cat-herding.net/astrolog/. The hub builds this repository's `main` branch under
+`/astrolog/`, so every asset reference must stay relative to that page. This repository runs CI
+only; it no longer deploys to its own Azure Static Web App.
+
 ## Code Standards
 
 ### JavaScript
