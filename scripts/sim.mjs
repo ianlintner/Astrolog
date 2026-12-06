@@ -6,9 +6,11 @@
 // It imports only the DOM-free game modules and the same world setup / daily step
 // the browser game uses (src/modules/World.js), so the numbers are the real game's.
 //
-//   node scripts/sim.mjs [--seeds N] [--charter standard|express] [--json] [--check]
+//   node scripts/sim.mjs [--seeds N] [--charter all|standard|express] [--json] [--check]
 //
-// --check exits non-zero unless the balance bands in CHECK_BANDS hold.
+// The default run (and --json) reports both charters from the same fixed seeds;
+// --charter limits the run to one. --check exits non-zero unless the balance
+// bands hold: CHECK_BANDS for standard, EXPRESS_BANDS for express.
 import { pathToFileURL } from 'node:url';
 import { BALANCE, CHARTERS, getCharter } from '../src/modules/balance.js';
 import { Charter } from '../src/modules/Charter.js';
@@ -31,12 +33,28 @@ import { advanceWorldDay, startNewWorld } from '../src/modules/World.js';
 export const DEFAULT_SEEDS = 20;
 export const POLICIES = ['idle', 'greedy'];
 
-// Pass bands for --check (fractions of seeds, or days).
+// Pass bands for --check (fractions of seeds, or days). The standard bands are
+// the recorded charter-1 bands and must not be widened.
 export const CHECK_BANDS = Object.freeze({
     idleMinLossRate: 0.9,
     greedyMinWinRate: 0.5,
     greedyMaxWinRate: 0.85,
     greedyEarliestWinDay: 50,
+});
+
+// Express is a harder second charter, so its bands are measured separately.
+// At the current express definition (2 000 000 cr by day 100, 3 active routes)
+// on the 20 fixed seeds: idle loses 20/20, greedy wins 2/20 with its earliest
+// win on day 94. The floors below are deliberately below those measurements:
+// express must be harder than standard, but not impossible or trivially early.
+export const EXPRESS_BANDS = Object.freeze({
+    idleMinLossRate: 0.9,
+    // Strictly positive: require at least one win, not merely a high floor.
+    greedyMinWins: 1,
+    // Never let express match or beat the greedy standard rate on the same seeds.
+    greedyMaxWinRateRatio: 1, // strict "<", enforced in checkReport
+    // No express win before day 90: measured earliest was day 94.
+    greedyEarliestWinDay: 90,
 });
 
 // Greedy-policy tuning (the player's habits, not the game's economy).
@@ -325,11 +343,10 @@ export function summarize(runs) {
     };
 }
 
-export function simulate({
-    seeds = DEFAULT_SEEDS,
-    policies = POLICIES,
-    charterId = 'standard',
-} = {}) {
+export const ALL_CHARTERS = 'all';
+export const CHARTER_IDS = Object.freeze(Object.keys(CHARTERS));
+
+function reportFor(seeds, policies, charterId) {
     const definition = getCharter(charterId);
     const report = {
         charter: {
@@ -350,8 +367,45 @@ export function simulate({
     return report;
 }
 
+export function simulate({
+    seeds = DEFAULT_SEEDS,
+    policies = POLICIES,
+    charterId = ALL_CHARTERS,
+} = {}) {
+    if (charterId === ALL_CHARTERS) {
+        return {
+            charter: { id: ALL_CHARTERS, label: 'Both charters' },
+            seeds,
+            charters: CHARTER_IDS.map((id) => reportFor(seeds, policies, id)),
+        };
+    }
+    return reportFor(seeds, policies, charterId);
+}
+
 // Returns the list of failed expectations (empty = balance is in band).
-export function checkReport(report, bands = CHECK_BANDS) {
+// A single-report call keeps the original standard behaviour; a multi-charter
+// report from the default run checks standard with CHECK_BANDS and express with
+// EXPRESS_BANDS, plus the cross-charter "harder but not impossible" comparison.
+export function checkReport(report, bands = CHECK_BANDS, expressBands = EXPRESS_BANDS) {
+    if (report.charters) {
+        const standard = report.charters.find((r) => r.charter.id === 'standard');
+        const express = report.charters.find((r) => r.charter.id === 'express');
+        const failures = standard ? checkReport(standard, bands, expressBands) : [];
+        if (express) {
+            failures.push(
+                ...checkExpressReport(
+                    express,
+                    expressBands,
+                    standard?.policies.greedy?.winRate ?? null
+                )
+            );
+        }
+        return failures;
+    }
+    if (report.charter?.id === 'express') {
+        const standardRate = report.standardGreedyWinRate ?? null;
+        return checkExpressReport(report, expressBands, standardRate);
+    }
     const failures = [];
     const { idle, greedy } = report.policies;
 
@@ -385,11 +439,50 @@ export function checkReport(report, bands = CHECK_BANDS) {
     return failures;
 }
 
+// Pure express-band check: no global state, so unit tests can drive every edge.
+// standardGreedyWinRate must come from the same seed set to compare like for like.
+export function checkExpressReport(report, bands = EXPRESS_BANDS, standardGreedyWinRate = null) {
+    const failures = [];
+    const { idle, greedy } = report.policies;
+    if (idle) {
+        const lossRate = 1 - idle.winRate;
+        if (lossRate < bands.idleMinLossRate) {
+            failures.push(
+                `express idle loses ${pct(lossRate)} of seeds, need >= ${pct(bands.idleMinLossRate)}`
+            );
+        }
+    }
+    if (greedy) {
+        if (greedy.wins < bands.greedyMinWins || greedy.winRate <= 0) {
+            failures.push(
+                `express greedy wins ${greedy.wins}/${greedy.seeds} seeds, need at least ${bands.greedyMinWins} (harder but not impossible)`
+            );
+        }
+        if (
+            standardGreedyWinRate !== null &&
+            greedy.winRate >= standardGreedyWinRate * bands.greedyMaxWinRateRatio
+        ) {
+            failures.push(
+                `express greedy wins ${pct(greedy.winRate)} vs standard ${pct(standardGreedyWinRate)} on the same seeds, need strictly less`
+            );
+        }
+        if (greedy.earliestWinDay !== null && greedy.earliestWinDay < bands.greedyEarliestWinDay) {
+            failures.push(
+                `express greedy won as early as day ${greedy.earliestWinDay}, need none before day ${bands.greedyEarliestWinDay}`
+            );
+        }
+    }
+    return failures;
+}
+
 function pct(fraction) {
     return `${Math.round(fraction * 100)}%`;
 }
 
 function formatTable(report) {
+    if (report.charters) {
+        return report.charters.map(formatTable).join('\n\n');
+    }
     const rows = [
         ['policy', 'win rate', 'median win day', 'median final cr', 'bankruptcies', 'rival routes'],
         ...Object.entries(report.policies).map(([name, s]) => [
@@ -419,7 +512,12 @@ function formatTable(report) {
 }
 
 export function parseArgs(argv) {
-    const options = { seeds: DEFAULT_SEEDS, json: false, check: false, charter: 'standard' };
+    const options = {
+        seeds: DEFAULT_SEEDS,
+        json: false,
+        check: false,
+        charter: ALL_CHARTERS,
+    };
     for (let i = 0; i < argv.length; i++) {
         const arg = argv[i];
         if (arg === '--json') options.json = true;
@@ -433,12 +531,12 @@ export function parseArgs(argv) {
     if (!Number.isInteger(options.seeds) || options.seeds < 1) {
         throw new Error('--seeds needs a positive integer');
     }
-    if (!Object.hasOwn(CHARTERS, options.charter)) {
+    if (options.charter !== ALL_CHARTERS && !Object.hasOwn(CHARTERS, options.charter)) {
         throw new Error(
-            `Unknown charter: ${options.charter} (expected one of ${Object.keys(CHARTERS).join(', ')})`
+            `Unknown charter: ${options.charter} (expected one of all, ${Object.keys(CHARTERS).join(', ')})`
         );
     }
-    options.charter = getCharter(options.charter).id;
+    if (options.charter !== ALL_CHARTERS) options.charter = getCharter(options.charter).id;
     return options;
 }
 
