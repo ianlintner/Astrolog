@@ -4,6 +4,7 @@ import {
     CHECK_BANDS,
     checkReport,
     createWorld,
+    formatTierMix,
     median,
     parseArgs,
     playCharter,
@@ -51,6 +52,21 @@ test('rivals stay in the game: they own routes in most seeds', () => {
     const runs = [1, 2, 3, 4, 5, 6].map((seed) => playCharter(seed, 'idle'));
     const active = runs.filter((r) => r.rivalVehicles > 0 && r.rivalRoutes > 0);
     assert.ok(active.length >= 4, `rivals active in ${active.length}/6 seeds`);
+});
+
+test('runs report the tier mix for player and rivals', () => {
+    const run = playCharter(5, 'idle');
+    assert.equal(
+        Object.values(run.tierMix.player).reduce((a, b) => a + b, 0),
+        run.vehicles
+    );
+    assert.equal(
+        Object.values(run.tierMix.rivals).reduce((a, b) => a + b, 0),
+        run.rivalVehicles
+    );
+    const summary = summarize([run]);
+    assert.deepEqual(summary.tierMix.player, run.tierMix.player);
+    assert.match(formatTierMix(summary.tierMix.player), /scout=\d+ hauler=\d+ liner=\d+/);
 });
 
 test('createWorld matches the starter package of the real game', () => {

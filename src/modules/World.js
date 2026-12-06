@@ -1,6 +1,7 @@
 // World.js - DOM-free new-world setup and daily economy step, shared by the
 // browser game (src/game.js) and the headless balance simulation (scripts/sim.mjs)
 // so the two can never drift apart.
+import { BALANCE } from './balance.js';
 import { dailyUpkeep } from './Economy.js';
 
 // Find a starter route between two hyperlane-connected systems.
@@ -70,9 +71,10 @@ export function setupInitialPlayerState({
     gameState.addDepot(startRoute.from.id);
     gameState.addDepot(startRoute.to.id);
 
-    // One freighter for the route, one spare for expansion.
-    const vehicle1 = vehicleManager.createVehicle();
-    vehicleManager.createVehicle();
+    // One freighter for the route, one spare for expansion. The starter fleet
+    // always uses the default tier, so charter 1 is unchanged.
+    const vehicle1 = vehicleManager.createVehicle(BALANCE.defaultVehicleTier);
+    vehicleManager.createVehicle(BALANCE.defaultVehicleTier);
 
     routeManager.createRoute(startRoute.from.id, startRoute.to.id, startRoute.good, vehicle1.id);
 

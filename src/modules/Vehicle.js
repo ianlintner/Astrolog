@@ -1,15 +1,19 @@
 // Vehicle.js - Vehicle fleet management
+import { BALANCE } from './balance.js';
+import { getTier } from './VehicleTiers.js';
 export class VehicleManager {
     constructor() {
         this.vehicles = [];
     }
 
-    createVehicle() {
+    createVehicle(tierId = BALANCE.defaultVehicleTier) {
+        const tier = getTier(tierId);
         const vehicle = {
             id: this.vehicles.length,
             name: `Transport-${this.vehicles.length + 1}`,
-            capacity: 100,
-            speed: 1,
+            tier: tier.id,
+            capacity: tier.capacity,
+            speed: tier.speed,
             assignedRoute: null,
             position: 0,
         };

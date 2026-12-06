@@ -2,9 +2,14 @@
 // exactly as RouteManager will run them (shared maths from Economy.js), so the
 // map planner and "Best trades" UI never duplicate game rules.
 import { fuelCost, netPerTrip, tripDays, tripProgress } from './Economy.js';
+import { DEFAULT_TIER } from './VehicleTiers.js';
 
-// The stand-in freighter used when none is idle (matches VehicleManager.createVehicle).
-const STAND_IN_VEHICLE = Object.freeze({ capacity: 100, speed: 1 });
+// The stand-in freighter used when none is idle (matches VehicleManager's default).
+const STAND_IN_VEHICLE = Object.freeze({
+    tier: DEFAULT_TIER.id,
+    capacity: DEFAULT_TIER.capacity,
+    speed: DEFAULT_TIER.speed,
+});
 
 // ctx = { starSystemManager, gameState, vehicleManager, routeManager, marketPressure }
 

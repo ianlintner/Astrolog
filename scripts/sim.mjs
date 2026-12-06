@@ -19,6 +19,13 @@ import { Random } from '../src/modules/Random.js';
 import { RouteManager } from '../src/modules/Route.js';
 import { StarSystemManager } from '../src/modules/StarSystem.js';
 import { VehicleManager } from '../src/modules/Vehicle.js';
+import {
+    DEFAULT_TIER,
+    pickTier,
+    tierDailyNet,
+    tierIds,
+    tierMix,
+} from '../src/modules/VehicleTiers.js';
 import { advanceWorldDay, startNewWorld } from '../src/modules/World.js';
 
 export const DEFAULT_SEEDS = 20;
@@ -162,16 +169,21 @@ export function bestAvailableRoute(world, vehicle, budget) {
                 const netPerDay =
                     netPerTrip(candidate, vehicle) * tripProgress(candidate.path, vehicle.speed);
                 if (netPerDay > 0 && (!best || netPerDay > best.netPerDay)) {
-                    best = { from: from.id, to: to.id, good: exp.id, netPerDay, outlay };
+                    best = {
+                        from: from.id,
+                        to: to.id,
+                        good: exp.id,
+                        netPerDay,
+                        outlay,
+                        path: candidate.path,
+                        effectiveProfit: candidate.effectiveProfit,
+                    };
                 }
             }
         }
     }
     return best;
 }
-
-// A freighter as the shop sells it (matches VehicleManager.createVehicle).
-const NEW_FREIGHTER = Object.freeze({ capacity: 100, speed: 1 });
 
 // One greedy decision round (every GREEDY.actEveryDays days).
 function greedyTurn(world) {
@@ -181,11 +193,24 @@ function greedyTurn(world) {
     // its route needs, and that route would out-earn the new freighter's upkeep.
     let idle = vehicleManager.getAvailableVehicles()[0];
     if (!idle) {
-        const budget = gameState.credits - BALANCE.vehicleCost - GREEDY.cashBuffer;
-        const pick = budget >= 0 ? bestAvailableRoute(world, NEW_FREIGHTER, budget) : null;
-        if (pick && pick.netPerDay > BALANCE.dailyUpkeepPerVehicle) {
-            gameState.spend(BALANCE.vehicleCost);
-            idle = vehicleManager.createVehicle();
+        // Price the tiers against the same lane the player would run next, using
+        // the shared pickTier rule the rivals use.
+        const candidate = bestAvailableRoute(
+            world,
+            DEFAULT_TIER,
+            gameState.credits - GREEDY.cashBuffer
+        );
+        const tier = candidate ? pickTier(gameState.credits, GREEDY.cashBuffer, candidate) : null;
+        // A freighter is only worth buying if its own tier earns more than the
+        // daily upkeep that every owned freighter pays.
+        const earnsItsKeep = tier && tierDailyNet(candidate, tier) > BALANCE.dailyUpkeepPerVehicle;
+        if (
+            tier &&
+            earnsItsKeep &&
+            candidate.outlay + tier.cost + GREEDY.cashBuffer <= gameState.credits
+        ) {
+            gameState.spend(tier.cost);
+            idle = vehicleManager.createVehicle(tier.id);
         }
     }
 
@@ -256,6 +281,10 @@ export function playCharter(seed, policy) {
             (sum, ai) => sum + ai.routes.filter((r) => r.active).length,
             0
         ),
+        tierMix: {
+            player: tierMix(world.vehicleManager.vehicles),
+            rivals: tierMix(world.aiCompetitorManager.aiPlayers.flatMap((ai) => ai.vehicles)),
+        },
     };
 }
 
@@ -264,6 +293,21 @@ export function median(values) {
     const sorted = [...values].sort((a, b) => a - b);
     const mid = Math.floor(sorted.length / 2);
     return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+export function sumTierMix(runs, side) {
+    const total = Object.fromEntries(tierIds().map((id) => [id, 0]));
+    for (const run of runs) {
+        const mix = run.tierMix?.[side] ?? {};
+        for (const id of tierIds()) total[id] += mix[id] ?? 0;
+    }
+    return total;
+}
+
+export function formatTierMix(mix) {
+    return tierIds()
+        .map((id) => `${id}=${mix[id] ?? 0}`)
+        .join(' ');
 }
 
 export function summarize(runs) {
@@ -277,6 +321,7 @@ export function summarize(runs) {
         medianFinalCredits: median(runs.map((r) => r.credits)),
         bankruptcies: runs.filter((r) => r.bankrupt).length,
         medianRivalRoutes: median(runs.map((r) => r.rivalRoutes)),
+        tierMix: { player: sumTierMix(runs, 'player'), rivals: sumTierMix(runs, 'rivals') },
     };
 }
 
@@ -350,6 +395,11 @@ function formatTable(report) {
     return [
         `charter: ${report.charter.target} cr by day ${report.charter.days}, ${report.seeds} seeds`,
         ...lines,
+        'tier mix (totals across seeds):',
+        ...Object.entries(report.policies).map(
+            ([name, s]) =>
+                `  ${name}: player ${formatTierMix(s.tierMix?.player)} | rivals ${formatTierMix(s.tierMix?.rivals)}`
+        ),
     ].join('\n');
 }
 
