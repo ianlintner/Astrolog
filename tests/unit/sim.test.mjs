@@ -2,12 +2,15 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
     CHECK_BANDS,
+    checkExpressReport,
     checkReport,
     createWorld,
+    EXPRESS_BANDS,
     formatTierMix,
     median,
     parseArgs,
     playCharter,
+    simulate,
     summarize,
 } from '../../scripts/sim.mjs';
 
@@ -22,13 +25,13 @@ test('parseArgs reads --seeds, --json and --check and rejects nonsense', () => {
         seeds: 20,
         json: false,
         check: false,
-        charter: 'standard',
+        charter: 'all',
     });
     assert.deepEqual(parseArgs(['--seeds', '5', '--json', '--check']), {
         seeds: 5,
         json: true,
         check: true,
-        charter: 'standard',
+        charter: 'all',
     });
     assert.deepEqual(parseArgs(['--charter', 'express']), {
         seeds: 20,
@@ -164,4 +167,112 @@ test('checkReport fails when the median greedy run is bankrupt', () => {
     );
     assert.equal(byCredits.length, 1);
     assert.match(byCredits[0], /bankrupt/);
+});
+
+function expressReport({
+    idle = GOOD_IDLE,
+    greedy = { ...GOOD_GREEDY, winRate: 0.1, wins: 2, earliestWinDay: 94 },
+} = {}) {
+    return {
+        charter: { id: 'express' },
+        policies: { idle: { seeds: 20, ...idle }, greedy: { seeds: 20, ...greedy } },
+    };
+}
+
+const EXPRESS_GREEDY = { ...GOOD_GREEDY, winRate: 0.1, wins: 2, earliestWinDay: 94 };
+const STANDARD_RATE = 0.7;
+
+test('the default sim reports both charters from the same seed set', () => {
+    const report = simulate({ seeds: 3 });
+    assert.deepEqual(
+        report.charters.map((r) => r.charter.id),
+        ['standard', 'express']
+    );
+    assert.equal(report.seeds, 3);
+    for (const charter of report.charters) {
+        assert.equal(charter.seeds, 3);
+        assert.deepEqual(Object.keys(charter.policies), ['idle', 'greedy']);
+        assert.equal(charter.policies.greedy.seeds, 3);
+    }
+    // --charter still limits the run to one charter.
+    assert.equal(simulate({ seeds: 3, charterId: 'express' }).charter.id, 'express');
+});
+
+test('checkExpressReport accepts the measured express band and enforces it', () => {
+    assert.deepEqual(checkExpressReport(expressReport(), EXPRESS_BANDS, STANDARD_RATE), []);
+
+    const idleFails = checkExpressReport(
+        expressReport({ idle: { ...GOOD_IDLE, winRate: 0.15 } }),
+        EXPRESS_BANDS,
+        STANDARD_RATE
+    );
+    assert.equal(idleFails.length, 1);
+    assert.match(idleFails[0], /express idle loses 85%/);
+
+    const zeroWins = checkExpressReport(
+        expressReport({ greedy: { ...EXPRESS_GREEDY, winRate: 0, wins: 0, earliestWinDay: null } }),
+        EXPRESS_BANDS,
+        STANDARD_RATE
+    );
+    assert.equal(zeroWins.length, 1);
+    assert.match(zeroWins[0], /not impossible/);
+
+    // Same rate or better on the same seeds fails the cross-charter comparison.
+    for (const rate of [STANDARD_RATE, STANDARD_RATE + 0.1]) {
+        const failures = checkExpressReport(
+            expressReport({ greedy: { ...EXPRESS_GREEDY, winRate: rate } }),
+            EXPRESS_BANDS,
+            STANDARD_RATE
+        );
+        assert.equal(failures.length, 1, `rate ${rate}`);
+        assert.match(failures[0], /strictly less/);
+    }
+
+    const tooEarly = checkExpressReport(
+        expressReport({ greedy: { ...EXPRESS_GREEDY, earliestWinDay: 89 } }),
+        EXPRESS_BANDS,
+        STANDARD_RATE
+    );
+    assert.equal(tooEarly.length, 1);
+    assert.match(tooEarly[0], /day 89/);
+    assert.deepEqual(
+        checkExpressReport(
+            expressReport({ greedy: { ...EXPRESS_GREEDY, earliestWinDay: 90 } }),
+            EXPRESS_BANDS,
+            STANDARD_RATE
+        ),
+        []
+    );
+});
+
+test('checkReport evaluates standard and express bands on the default run', () => {
+    const standard = {
+        charter: { id: 'standard' },
+        policies: {
+            idle: { seeds: 20, ...GOOD_IDLE },
+            greedy: { seeds: 20, ...GOOD_GREEDY },
+        },
+    };
+    const report = { charter: { id: 'all' }, seeds: 20, charters: [standard, expressReport()] };
+    assert.deepEqual(checkReport(report), []);
+
+    // A standard regression and an express regression are both reported.
+    const broken = checkReport({
+        ...report,
+        charters: [
+            {
+                ...standard,
+                policies: {
+                    ...standard.policies,
+                    greedy: { ...standard.policies.greedy, winRate: 0.9 },
+                },
+            },
+            expressReport({
+                greedy: { ...EXPRESS_GREEDY, winRate: 0, wins: 0, earliestWinDay: null },
+            }),
+        ],
+    });
+    assert.equal(broken.length, 2);
+    assert.match(broken[0], /greedy wins 90%/);
+    assert.match(broken[1], /not impossible/);
 });

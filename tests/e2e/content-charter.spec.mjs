@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { freezeClock } from './clock.mjs';
+import { shot } from './shots.mjs';
 
 const URL = '/astrolog/?seed=42&test=1';
 
@@ -77,6 +78,9 @@ test('charter selection: Express win copy, then Standard again', async ({ page }
     await expect(page.locator('#charter-overlay')).toBeVisible();
     await expect(reason).toContainText('2 000 000 credits on Day');
     await expect(reason).toContainText('active routes');
+
+    await shot(page, 'content-charter2-win-1280.png');
+
     const saved = await page.evaluate(() =>
         JSON.parse(localStorage.getItem('space-logistics-tycoon-save'))
     );
