@@ -18,12 +18,27 @@ test('median handles odd, even and empty lists', () => {
 });
 
 test('parseArgs reads --seeds, --json and --check and rejects nonsense', () => {
-    assert.deepEqual(parseArgs([]), { seeds: 20, json: false, check: false });
+    assert.deepEqual(parseArgs([]), {
+        seeds: 20,
+        json: false,
+        check: false,
+        charter: 'standard',
+    });
     assert.deepEqual(parseArgs(['--seeds', '5', '--json', '--check']), {
         seeds: 5,
         json: true,
         check: true,
+        charter: 'standard',
     });
+    assert.deepEqual(parseArgs(['--charter', 'express']), {
+        seeds: 20,
+        json: false,
+        check: false,
+        charter: 'express',
+    });
+    assert.equal(parseArgs(['--charter=express']).charter, 'express');
+    assert.throws(() => parseArgs(['--charter=bogus']), /Unknown charter: bogus/);
+    assert.throws(() => parseArgs(['--charter', 'constructor']), /Unknown charter: constructor/);
     assert.equal(parseArgs(['--seeds=7']).seeds, 7);
     assert.throws(() => parseArgs(['--seeds', '0']));
     assert.throws(() => parseArgs(['--bogus']));

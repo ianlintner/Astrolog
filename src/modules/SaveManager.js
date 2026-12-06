@@ -3,15 +3,21 @@ import { BALANCE } from './balance.js';
 import { tripDays } from './Economy.js';
 import { completedOnboardingState } from './Onboarding.js';
 
-export const SAVE_VERSION = 5;
+export const SAVE_VERSION = 6;
 
-// Pure v4 -> v5 migration: existing players have already seen the game, so the
-// checklist is complete and stays hidden. v1 and future versions are rejected.
+// Pure migrations. v2-v4 saves also get the completed onboarding checklist;
+// v2-v5 saves predate charter selection and are pinned to the original charter.
+// v1 and future versions are rejected.
 export function migrateSaveData(parsed, currentVersion = SAVE_VERSION) {
     if (!parsed || typeof parsed.version !== 'number') return null;
     if (parsed.version < 2 || parsed.version > currentVersion) return null;
-    if (parsed.version < 5) {
-        parsed.onboarding = completedOnboardingState();
+    if (parsed.version < 5) parsed.onboarding = completedOnboardingState();
+    if (parsed.version < 6) {
+        if (parsed.charter && typeof parsed.charter === 'object') {
+            parsed.charter.charterId = 'standard';
+        } else {
+            parsed.charter = { charterId: 'standard' };
+        }
         parsed.version = SAVE_VERSION;
     }
     return parsed;
@@ -20,7 +26,7 @@ export function migrateSaveData(parsed, currentVersion = SAVE_VERSION) {
 export class SaveManager {
     constructor() {
         this.storageKey = 'space-logistics-tycoon-save';
-        // v5 persists the first-run checklist; migrated v4 saves start complete.
+        // v6 persists the chosen charter; migrated v2-v5 saves start standard.
         this.version = SAVE_VERSION;
     }
 

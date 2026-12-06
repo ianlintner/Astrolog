@@ -6,11 +6,11 @@
 // It imports only the DOM-free game modules and the same world setup / daily step
 // the browser game uses (src/modules/World.js), so the numbers are the real game's.
 //
-//   node scripts/sim.mjs [--seeds N] [--json] [--check]
+//   node scripts/sim.mjs [--seeds N] [--charter standard|express] [--json] [--check]
 //
 // --check exits non-zero unless the balance bands in CHECK_BANDS hold.
 import { pathToFileURL } from 'node:url';
-import { BALANCE } from '../src/modules/balance.js';
+import { BALANCE, CHARTERS, getCharter } from '../src/modules/balance.js';
 import { Charter } from '../src/modules/Charter.js';
 import { MarketPressure, netPerTrip, tripProgress } from '../src/modules/Economy.js';
 import { AICompetitorManager } from '../src/modules/AICompetitor.js';
@@ -48,7 +48,7 @@ const GREEDY = Object.freeze({
     richMultiple: 3,
 });
 
-export function createWorld(seed) {
+export function createWorld(seed, charterId = 'standard') {
     const random = new Random(seed);
     const gameState = new GameState();
     const starSystemManager = new StarSystemManager(gameState, random);
@@ -82,7 +82,7 @@ export function createWorld(seed) {
         routeManager,
         aiCompetitorManager,
         marketPressure,
-        charter: new Charter(),
+        charter: new Charter({ charterId }),
     };
     startNewWorld(world);
     marketPressure.refresh();
@@ -243,11 +243,11 @@ const POLICY_TURNS = {
 };
 
 // Play one full charter. Returns the outcome of the run.
-export function playCharter(seed, policy) {
+export function playCharter(seed, policy, charterId = 'standard') {
     const turn = POLICY_TURNS[policy];
     if (!turn) throw new Error(`Unknown policy "${policy}" (expected ${POLICIES.join(' | ')})`);
 
-    const world = createWorld(seed);
+    const world = createWorld(seed, charterId);
     const { gameState, charter } = world;
     let peakCredits = gameState.credits;
 
@@ -256,7 +256,7 @@ export function playCharter(seed, policy) {
     while (charter.isRunning) {
         advanceWorldDay(world);
         peakCredits = Math.max(peakCredits, gameState.credits);
-        charter.check(gameState);
+        charter.check(gameState, world.routeManager.getActiveRoutes().length);
         if (charter.isRunning && gameState.day % GREEDY.actEveryDays === 1) turn(world);
     }
 
@@ -325,15 +325,26 @@ export function summarize(runs) {
     };
 }
 
-export function simulate({ seeds = DEFAULT_SEEDS, policies = POLICIES } = {}) {
+export function simulate({
+    seeds = DEFAULT_SEEDS,
+    policies = POLICIES,
+    charterId = 'standard',
+} = {}) {
+    const definition = getCharter(charterId);
     const report = {
-        charter: { target: BALANCE.charterTarget, days: BALANCE.charterDays },
+        charter: {
+            id: definition.id,
+            label: definition.label,
+            target: definition.target,
+            days: definition.days,
+            minActiveRoutes: definition.minActiveRoutes,
+        },
         seeds,
         policies: {},
     };
     for (const policy of policies) {
         const runs = [];
-        for (let seed = 1; seed <= seeds; seed++) runs.push(playCharter(seed, policy));
+        for (let seed = 1; seed <= seeds; seed++) runs.push(playCharter(seed, policy, charterId));
         report.policies[policy] = summarize(runs);
     }
     return report;
@@ -392,8 +403,12 @@ function formatTable(report) {
     ];
     const widths = rows[0].map((_, col) => Math.max(...rows.map((row) => row[col].length)));
     const lines = rows.map((row) => row.map((cell, col) => cell.padEnd(widths[col])).join('  '));
+    const condition =
+        report.charter.minActiveRoutes > 0
+            ? ` (${report.charter.id}, ${report.charter.minActiveRoutes} active routes)`
+            : '';
     return [
-        `charter: ${report.charter.target} cr by day ${report.charter.days}, ${report.seeds} seeds`,
+        `charter: ${report.charter.target} cr by day ${report.charter.days}, ${report.seeds} seeds${condition}`,
         ...lines,
         'tier mix (totals across seeds):',
         ...Object.entries(report.policies).map(
@@ -404,11 +419,13 @@ function formatTable(report) {
 }
 
 export function parseArgs(argv) {
-    const options = { seeds: DEFAULT_SEEDS, json: false, check: false };
+    const options = { seeds: DEFAULT_SEEDS, json: false, check: false, charter: 'standard' };
     for (let i = 0; i < argv.length; i++) {
         const arg = argv[i];
         if (arg === '--json') options.json = true;
         else if (arg === '--check') options.check = true;
+        else if (arg === '--charter') options.charter = argv[++i];
+        else if (arg.startsWith('--charter=')) options.charter = arg.slice('--charter='.length);
         else if (arg === '--seeds') options.seeds = Number(argv[++i]);
         else if (arg.startsWith('--seeds=')) options.seeds = Number(arg.slice('--seeds='.length));
         else throw new Error(`Unknown argument: ${arg}`);
@@ -416,6 +433,12 @@ export function parseArgs(argv) {
     if (!Number.isInteger(options.seeds) || options.seeds < 1) {
         throw new Error('--seeds needs a positive integer');
     }
+    if (!Object.hasOwn(CHARTERS, options.charter)) {
+        throw new Error(
+            `Unknown charter: ${options.charter} (expected one of ${Object.keys(CHARTERS).join(', ')})`
+        );
+    }
+    options.charter = getCharter(options.charter).id;
     return options;
 }
 
@@ -428,7 +451,7 @@ function main() {
         process.exit(2);
     }
 
-    const report = simulate({ seeds: options.seeds });
+    const report = simulate({ seeds: options.seeds, charterId: options.charter });
     const failures = options.check ? checkReport(report) : [];
 
     if (options.json) {

@@ -15,6 +15,7 @@ import { renderSelectedSystem } from './SelectedSystemPanel.js';
 import { bestTradesFrom } from './Planner.js';
 import { bestComparisonRoute, tierTradeoffs } from './TierBuyPanel.js';
 import { getTier } from './VehicleTiers.js';
+import { resultText } from './CharterCopy.js';
 
 export class UIManager {
     constructor(
@@ -82,8 +83,8 @@ export class UIManager {
     refreshOnboardingPanel() {
         if (!this.onboardingPanel || !this.onboarding) return;
         this.onboardingPanel.render(this.onboarding.state, {
-            target: BALANCE.charterTarget,
-            days: BALANCE.charterDays,
+            target: this.charter.target,
+            days: this.charter.days,
             credits: this.gameState.credits,
             day: this.gameState.day,
         });
@@ -106,6 +107,8 @@ export class UIManager {
 
     setCharter(charter) {
         this.charter = charter;
+        this.setupCharterGoalText();
+        this.refreshOnboardingPanel();
     }
 
     setCharterCallbacks(newCharterCallback, keepTradingCallback) {
@@ -122,12 +125,20 @@ export class UIManager {
             .addEventListener('click', () => this.keepTradingCallback?.());
     }
 
-    // Keep the welcome copy in sync with the tunable charter constants.
+    // Keep the welcome copy in sync with the active charter definition.
     setupCharterGoalText() {
+        const definition = this.charter.definition;
         const target = document.getElementById('charter-target-text');
         const days = document.getElementById('charter-days-text');
-        if (target) target.textContent = this.formatNumber(BALANCE.charterTarget);
-        if (days) days.textContent = BALANCE.charterDays;
+        if (target) target.textContent = this.formatNumber(definition.target);
+        if (days) days.textContent = definition.days;
+        const extra = document.getElementById('charter-goal-extra');
+        if (extra) {
+            extra.textContent =
+                definition.minActiveRoutes > 0
+                    ? ` with at least ${definition.minActiveRoutes} active routes`
+                    : '';
+        }
     }
 
     // Shared tier choice + trade-off readout. The buy button stays enabled so
@@ -464,12 +475,13 @@ export class UIManager {
         const fill = document.getElementById('charter-bar-fill');
         if (!text || !fill) return;
 
+        const definition = this.charter.definition;
         text.textContent = `${this.formatNumber(Math.max(0, this.gameState.credits))} / ${this.formatNumber(
-            BALANCE.charterTarget
-        )} cr · Day ${this.gameState.day} / ${BALANCE.charterDays}`;
+            definition.target
+        )} cr · Day ${this.gameState.day} / ${definition.days}`;
         const percent = Math.max(
             0,
-            Math.min(100, (this.gameState.credits / BALANCE.charterTarget) * 100)
+            Math.min(100, (this.gameState.credits / definition.target) * 100)
         );
         fill.style.width = `${percent}%`;
         fill.style.background = this.charter?.isLost ? '#f00' : '#0f0';
@@ -484,14 +496,15 @@ export class UIManager {
         if (!overlay) return;
 
         const won = charter.isWon;
+        const activeRoutes = this.routeManager.getActiveRoutes().length;
         document.getElementById('charter-result-title').textContent = won
             ? '🏆 Charter complete — you won!'
             : '☠️ Charter failed — you lost';
-        document.getElementById('charter-result-reason').textContent = won
-            ? `You reached ${this.formatNumber(BALANCE.charterTarget)} credits on Day ${this.gameState.day}.`
-            : charter.reason === 'bankrupt'
-              ? 'Your company went bankrupt (three consecutive days in the red).'
-              : `The deadline was Day ${BALANCE.charterDays}; the target was not reached.`;
+        document.getElementById('charter-result-reason').textContent = resultText(
+            charter,
+            this.gameState,
+            activeRoutes
+        );
 
         const stats = document.getElementById('charter-stats');
         stats.innerHTML = `
@@ -500,7 +513,7 @@ export class UIManager {
             )} cr</span></div>
             <div><span class="stat-label">Day:</span> <span class="stat-value">${this.gameState.day}</span></div>
             <div><span class="stat-label">Active routes:</span> <span class="stat-value">${
-                this.routeManager.getActiveRoutes().length
+                activeRoutes
             }</span></div>
             <div><span class="stat-label">Freighters:</span> <span class="stat-value">${this.vehicleManager.getCount()}</span></div>`;
 

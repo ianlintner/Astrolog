@@ -93,11 +93,12 @@ describe('Onboarding state machine', () => {
     });
 });
 
-describe('v4 -> v5 save migration', () => {
-    test('a v4 save becomes v5 with the checklist complete', () => {
+describe('v4 -> v6 save migration', () => {
+    test('a v4 save becomes v6 with the checklist complete and a standard charter', () => {
         const parsed = { version: 4, gameState: { credits: 12345 } };
         const result = migrateSaveData(parsed);
-        assert.equal(result.version, 5);
+        assert.equal(result.version, SAVE_VERSION);
+        assert.equal(result.charter.charterId, 'standard');
         assert.equal(result.gameState.credits, 12345);
         assert.deepEqual(result.onboarding.steps, {
             depot: true,
@@ -112,23 +113,37 @@ describe('v4 -> v5 save migration', () => {
     test('v2/v3 saves are accepted and marked onboarded', () => {
         for (const version of [2, 3]) {
             const result = migrateSaveData({ version });
-            assert.equal(result.version, 5);
+            assert.equal(result.version, SAVE_VERSION);
             assert.equal(result.onboarding.completed, true);
         }
     });
 
-    test('a v5 save keeps its partial checklist untouched', () => {
+    test('a v5 save gains a standard charter and keeps its partial checklist', () => {
         const onboarding = { steps: { depot: true }, completed: false };
         const result = migrateSaveData({ version: 5, onboarding });
-        assert.equal(result.version, 5);
+        assert.equal(result.version, SAVE_VERSION);
         assert.equal(result.onboarding, onboarding);
+        assert.equal(result.charter.charterId, 'standard');
+    });
+
+    test('a v6 save round-trips its express charter', () => {
+        const saved = {
+            version: 6,
+            charter: { charterId: 'express', status: 'running', reason: null, continued: false },
+            gameState: { credits: 1234, day: 7 },
+        };
+        const result = migrateSaveData(JSON.parse(JSON.stringify(saved)));
+        assert.equal(result.version, 6);
+        assert.equal(result.charter.charterId, 'express');
+        assert.equal(result.gameState.credits, 1234);
+        assert.equal(result.gameState.day, 7);
     });
 
     test('unknown versions are rejected', () => {
         assert.equal(migrateSaveData(null), null);
         assert.equal(migrateSaveData({}), null);
         assert.equal(migrateSaveData({ version: 1 }), null);
-        assert.equal(migrateSaveData({ version: 6 }), null);
+        assert.equal(migrateSaveData({ version: SAVE_VERSION + 1 }), null);
     });
 
     test('SaveManager.loadGame applies the migration', () => {
@@ -145,6 +160,33 @@ describe('v4 -> v5 save migration', () => {
             assert.equal(loaded.version, SAVE_VERSION);
             assert.equal(loaded.gameState.day, 9);
             assert.equal(new Onboarding(loaded.onboarding).isHidden, true);
+        } finally {
+            delete globalThis.localStorage;
+        }
+    });
+
+    test('SaveManager loads a v5 save as standard with credits and day untouched', () => {
+        const store = new Map();
+        globalThis.localStorage = {
+            getItem: (key) => store.get(key) ?? null,
+            setItem: (key, value) => store.set(key, value),
+            removeItem: (key) => store.delete(key),
+        };
+        try {
+            const manager = new SaveManager();
+            store.set(
+                manager.storageKey,
+                JSON.stringify({
+                    version: 5,
+                    timestamp: 1,
+                    charter: { status: 'running', reason: null, continued: false },
+                    gameState: { credits: 654321, day: 42 },
+                })
+            );
+            const loaded = manager.loadGame();
+            assert.equal(loaded.charter.charterId, 'standard');
+            assert.equal(loaded.gameState.credits, 654321);
+            assert.equal(loaded.gameState.day, 42);
         } finally {
             delete globalThis.localStorage;
         }
