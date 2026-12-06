@@ -1,4 +1,5 @@
 // SaveManager.js - Handles saving and loading game state to/from localStorage
+import { BALANCE } from './balance.js';
 import { tripDays } from './Economy.js';
 import { completedOnboardingState } from './Onboarding.js';
 
@@ -152,6 +153,7 @@ export class SaveManager {
         return vehicleManager.vehicles.map((v) => ({
             id: v.id,
             name: v.name,
+            tier: v.tier ?? BALANCE.defaultVehicleTier,
             capacity: v.capacity,
             speed: v.speed,
             assignedRoute: v.assignedRoute,
@@ -188,6 +190,7 @@ export class SaveManager {
             vehicles: ai.vehicles.map((v) => ({
                 id: v.id,
                 name: v.name,
+                tier: v.tier ?? BALANCE.defaultVehicleTier,
                 capacity: v.capacity,
                 speed: v.speed,
                 assignedRoute: v.assignedRoute,
@@ -259,6 +262,7 @@ export class SaveManager {
         vehicleManager.vehicles = savedVehicles.map((v) => ({
             id: v.id,
             name: v.name,
+            tier: v.tier ?? BALANCE.defaultVehicleTier,
             capacity: v.capacity,
             speed: v.speed,
             assignedRoute: v.assignedRoute,
@@ -305,6 +309,7 @@ export class SaveManager {
             vehicles: ai.vehicles.map((v) => ({
                 id: v.id,
                 name: v.name,
+                tier: v.tier ?? BALANCE.defaultVehicleTier,
                 capacity: v.capacity,
                 speed: v.speed,
                 assignedRoute: v.assignedRoute,

@@ -1,5 +1,6 @@
 // AICompetitor.js - AI player management and decision-making
 import { BALANCE } from './balance.js';
+import { DEFAULT_TIER, getTier, pickTier } from './VehicleTiers.js';
 import {
     dailyUpkeep,
     deliveryProfit,
@@ -77,17 +78,35 @@ export class AICompetitorManager {
         this.evaluateAndBidOnExclusiveRights(aiPlayer);
     }
 
-    buyVehicle(aiPlayer) {
+    buyVehicle(aiPlayer, tierId = BALANCE.defaultVehicleTier) {
+        const tier = getTier(tierId);
         const vehicle = {
             id: `ai${aiPlayer.id}_vehicle_${aiPlayer.vehicles.length}`,
             name: `${aiPlayer.name} Transport-${aiPlayer.vehicles.length + 1}`,
-            capacity: 100,
-            speed: 1,
+            tier: tier.id,
+            capacity: tier.capacity,
+            speed: tier.speed,
             assignedRoute: null,
             position: 0,
         };
         aiPlayer.vehicles.push(vehicle);
-        aiPlayer.credits -= BALANCE.vehicleCost;
+        aiPlayer.credits -= tier.cost;
+    }
+
+    // Route to price a new freighter against: the rival's own best lane when it
+    // has depots, otherwise the best lane it can see in the player's network.
+    // Null is allowed (no candidate yet); pickTier then falls back to cheapest.
+    tierCandidateRoute(aiPlayer) {
+        const depots = this.getDepotSystemIds(aiPlayer);
+        if (depots.length >= 2) {
+            return this.findBestRoute(aiPlayer, depots, DEFAULT_TIER);
+        }
+        // Before the rival has its own depots, price against the best lane the
+        // player is visibly making money on (same information the AI already uses).
+        const visible = (this.routeManager?.routes ?? [])
+            .filter((route) => route.active)
+            .sort((a, b) => routeMargin(b) - routeMargin(a))[0];
+        return visible ?? null;
     }
 
     getDepotSystemIds(aiPlayer) {
@@ -100,8 +119,11 @@ export class AICompetitorManager {
         const { depotCost, warehouseCost, aiFleetReserve } = BALANCE;
 
         // A freighter comes first: infrastructure must never consume the fleet budget.
-        if (aiPlayer.vehicles.length === 0 && aiPlayer.credits >= BALANCE.vehicleCost) {
-            this.buyVehicle(aiPlayer);
+        // The tier choice is the same rule the sim uses, with the fleet reserve held back.
+        const candidateRoute = this.tierCandidateRoute(aiPlayer);
+        if (aiPlayer.vehicles.length === 0) {
+            const tier = pickTier(aiPlayer.credits, aiFleetReserve, candidateRoute);
+            if (tier) this.buyVehicle(aiPlayer, tier.id);
         }
 
         // Two depots are needed before any route can exist, and they must actually
@@ -126,11 +148,9 @@ export class AICompetitorManager {
         }
 
         // Once routes are running, grow the fleet from surplus cash.
-        if (
-            aiPlayer.credits >= BALANCE.vehicleCost + aiFleetReserve &&
-            this.random.next() < aiPlayer.aggression
-        ) {
-            this.buyVehicle(aiPlayer);
+        const growth = pickTier(aiPlayer.credits, aiFleetReserve, candidateRoute);
+        if (growth && this.random.next() < aiPlayer.aggression) {
+            this.buyVehicle(aiPlayer, growth.id);
         }
 
         // Warehouses come last, only out of surplus above the fleet reserve.
