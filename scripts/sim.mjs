@@ -10,7 +10,7 @@
 //
 // --check exits non-zero unless the balance bands in CHECK_BANDS hold.
 import { pathToFileURL } from 'node:url';
-import { BALANCE, getCharter } from '../src/modules/balance.js';
+import { BALANCE, CHARTERS, getCharter } from '../src/modules/balance.js';
 import { Charter } from '../src/modules/Charter.js';
 import { MarketPressure, netPerTrip, tripProgress } from '../src/modules/Economy.js';
 import { AICompetitorManager } from '../src/modules/AICompetitor.js';
@@ -432,6 +432,11 @@ export function parseArgs(argv) {
     }
     if (!Number.isInteger(options.seeds) || options.seeds < 1) {
         throw new Error('--seeds needs a positive integer');
+    }
+    if (!Object.hasOwn(CHARTERS, options.charter)) {
+        throw new Error(
+            `Unknown charter: ${options.charter} (expected one of ${Object.keys(CHARTERS).join(', ')})`
+        );
     }
     options.charter = getCharter(options.charter).id;
     return options;

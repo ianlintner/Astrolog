@@ -59,9 +59,10 @@ export class Charter {
         }
         if (gameState.day > days) {
             this.status = CHARTER_LOST;
-            // Distinguish a credit shortfall from a missed route condition in the
-            // overlay copy; keep 'deadline' for both so save semantics stay stable.
-            this.reason = routesOk ? 'deadline' : 'deadline-routes';
+            // A route shortfall is only worth mentioning when the credits were
+            // actually reached; otherwise the player missed both conditions and
+            // the copy must not claim the target was met.
+            this.reason = gameState.credits >= target && !routesOk ? 'deadline-routes' : 'deadline';
             return this.status;
         }
         return null;

@@ -37,7 +37,8 @@ test('parseArgs reads --seeds, --json and --check and rejects nonsense', () => {
         charter: 'express',
     });
     assert.equal(parseArgs(['--charter=express']).charter, 'express');
-    assert.equal(parseArgs(['--charter=bogus']).charter, 'standard');
+    assert.throws(() => parseArgs(['--charter=bogus']), /Unknown charter: bogus/);
+    assert.throws(() => parseArgs(['--charter', 'constructor']), /Unknown charter: constructor/);
     assert.equal(parseArgs(['--seeds=7']).seeds, 7);
     assert.throws(() => parseArgs(['--seeds', '0']));
     assert.throws(() => parseArgs(['--bogus']));

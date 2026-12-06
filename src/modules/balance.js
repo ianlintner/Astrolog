@@ -41,7 +41,7 @@ export const DEFAULT_CHARTER = 'standard';
 
 // Resolve an id from a save/URL, falling back to the original charter.
 export function getCharter(id) {
-    return CHARTERS[id] ?? CHARTERS[DEFAULT_CHARTER];
+    return Object.hasOwn(CHARTERS, id) ? CHARTERS[id] : CHARTERS[DEFAULT_CHARTER];
 }
 
 export const BALANCE = Object.freeze({

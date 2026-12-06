@@ -218,6 +218,12 @@ class Game {
         });
         if (!savedGame && !readOnboarded()) this.welcome.show(this.charter.charterId);
 
+        // Help reuses the welcome copy but locks the charter choice: the game in
+        // progress must never be wiped by picking a different charter here.
+        document.getElementById('help-button')?.addEventListener('click', () => {
+            this.welcome.showHelp(this.charter.charterId);
+        });
+
         // An ended charter reopens on its result overlay (unless the player chose sandbox).
         if (this.charter.hasEnded && !this.charter.continued) {
             this.uiManager.showCharterOverlay(this.charter, this.readBestResult());

@@ -2,7 +2,7 @@
 // its persistence flag. localStorage access is failure-tolerant, matching
 // astrolog-best in UIManager.
 import { CHARTERS, getCharter } from './balance.js';
-import { formatCredits } from './CharterCopy.js';
+import { formatCredits, goalText } from './CharterCopy.js';
 
 const ONBOARDED_KEY = 'astrolog-onboarded';
 
@@ -36,34 +36,37 @@ export class WelcomeModal {
         this.startButton = this.modal?.querySelector('.start-button');
         this.onStart = onStart;
         this.selectedCharter = 'standard';
-        const options = this.modal?.querySelector('#charter-options');
-        options?.addEventListener('click', (event) => {
+        // Help opens the same modal mid-game. In that mode the charter choice is
+        // locked and Start only closes the modal, so an in-progress game can
+        // never be wiped by an accidental "switch charter".
+        this.isHelpMode = false;
+        this.options = this.modal?.querySelector('#charter-options');
+        this.options?.addEventListener('click', (event) => {
+            if (this.isHelpMode) return;
             const option = event.target.closest('[data-charter]');
-            if (!option || !CHARTERS[option.dataset.charter]) return;
+            if (!option || !Object.hasOwn(CHARTERS, option.dataset.charter)) return;
             this.selectCharter(option.dataset.charter);
         });
         this.startButton?.addEventListener('click', () => {
-            markOnboarded();
             const chosen = this.selectedCharter;
+            const wasHelp = this.isHelpMode;
             this.hide();
+            if (wasHelp) return;
+            markOnboarded();
             this.onStart(chosen);
         });
         for (const option of this.modal?.querySelectorAll('[data-charter]') ?? []) {
             const definition = CHARTERS[option.dataset.charter];
+            if (!definition) continue;
             const summary = option.querySelector('[data-charter-summary]');
-            if (summary) {
-                summary.textContent =
-                    definition.minActiveRoutes > 0
-                        ? `${formatCredits(definition.target)} credits by Day ${definition.days}, ${definition.minActiveRoutes} active routes at the deadline`
-                        : `${formatCredits(definition.target)} credits by Day ${definition.days}`;
-            }
+            if (summary) summary.textContent = goalText(definition.id);
         }
         this.selectCharter('standard');
     }
 
     selectCharter(id) {
-        this.selectedCharter = getCharter(id).id;
         const definition = getCharter(id);
+        this.selectedCharter = definition.id;
         for (const option of this.modal?.querySelectorAll('[data-charter]') ?? []) {
             option.setAttribute(
                 'aria-pressed',
@@ -90,8 +93,18 @@ export class WelcomeModal {
         }
     }
 
-    // Opening the modal defaults to the charter actually being played.
+    // First run / New charter: the choice is offered. `showHelp` keeps the
+    // current charter and turns the picker off for the duration of the modal.
     show(charterId = 'standard') {
+        this.isHelpMode = false;
+        if (this.options) this.options.hidden = false;
+        if (this.modal) this.modal.style.display = 'flex';
+        this.selectCharter(charterId);
+    }
+
+    showHelp(charterId = 'standard') {
+        this.isHelpMode = true;
+        if (this.options) this.options.hidden = true;
         if (this.modal) this.modal.style.display = 'flex';
         this.selectCharter(charterId);
     }

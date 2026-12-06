@@ -129,3 +129,62 @@ test('charter selection: Express loss explains a missed route condition', async 
     expect(errors, `console/page errors: ${errors.join('; ')}`).toEqual([]);
     expect(dialogs, `native dialogs: ${dialogs.join('; ')}`).toEqual([]);
 });
+
+test('Help mid-game keeps the current charter and does not wipe progress', async ({ page }) => {
+    const { errors, dialogs } = await boot(page);
+    await page.locator('[data-charter="express"]').click();
+    await page.locator('#welcome-modal .start-button').click();
+
+    // Play a day, then open Help. The picker is locked in this mode.
+    await page.clock.runFor(5000);
+    const before = await page.evaluate(() => ({
+        charter: window.__astrolog.charter.charterId,
+        day: window.__astrolog.gameState.day,
+        routes: window.__astrolog.routeManager.routes.length,
+    }));
+    expect(before.charter).toBe('express');
+    expect(before.day).toBe(2);
+
+    await page.locator('#help-button').click();
+    const welcome = page.locator('#welcome-modal');
+    await expect(welcome).toBeVisible();
+    await expect(page.locator('#charter-options')).toBeHidden();
+    await expect(page.locator('#charter-target-text')).toHaveText('2 000 000');
+
+    await welcome.locator('.start-button').click();
+    await expect(welcome).toBeHidden();
+    const after = await page.evaluate(() => ({
+        charter: window.__astrolog.charter.charterId,
+        day: window.__astrolog.gameState.day,
+        routes: window.__astrolog.routeManager.routes.length,
+    }));
+    expect(after).toEqual(before);
+    expect(
+        await page.evaluate(() => JSON.parse(localStorage.getItem('space-logistics-tycoon-save')))
+    ).not.toBeNull();
+
+    expect(errors, `console/page errors: ${errors.join('; ')}`).toEqual([]);
+    expect(dialogs, `native dialogs: ${dialogs.join('; ')}`).toEqual([]);
+});
+
+test('Express loss short on both conditions does not claim the target was reached', async ({
+    page,
+}) => {
+    const { errors, dialogs } = await boot(page);
+    await page.locator('[data-charter="express"]').click();
+    await page.locator('#welcome-modal .start-button').click();
+
+    await page.evaluate(() => {
+        const game = window.__astrolog;
+        game.routeManager.routes = [];
+        game.gameState.day = 99;
+        game.gameState.credits = 500000;
+    });
+    await page.clock.runFor(2 * 5000);
+    const reason = page.locator('#charter-overlay #charter-result-reason');
+    await expect(reason).toContainText('the target was not reached');
+    await expect(reason).not.toContainText('you reached');
+
+    expect(errors, `console/page errors: ${errors.join('; ')}`).toEqual([]);
+    expect(dialogs, `native dialogs: ${dialogs.join('; ')}`).toEqual([]);
+});

@@ -360,6 +360,10 @@ select option {
 }
 
 /* AS-CONTENT:3 - charter choice on the welcome modal */
+#charter-options[hidden] {
+    display: none;
+}
+
 #charter-options {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));

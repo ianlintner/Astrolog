@@ -91,6 +91,8 @@ test('unknown charter ids fall back to the standard definition', () => {
     assert.equal(charter.charterId, 'standard');
     assert.equal(charter.target, BALANCE.charterTarget);
     assert.equal(charter.days, BALANCE.charterDays);
+    assert.equal(new Charter({ charterId: 'constructor' }).serialize().charterId, 'standard');
+    assert.equal(new Charter({ charterId: '__proto__' }).charterId, 'standard');
 });
 
 test('express needs the higher target, the shorter deadline and enough routes', () => {
@@ -118,6 +120,17 @@ test('express fails at the deadline with a reason when routes are short', () => 
     const short = new Charter({ charterId: 'express' });
     assert.equal(short.check(stateAt(express.days + 1, 0), express.minActiveRoutes), 'lost');
     assert.equal(short.reason, 'deadline');
+});
+
+test('express failing both credits and routes reports a plain deadline loss', () => {
+    const express = BALANCE.charters.express;
+    const charter = new Charter({ charterId: 'express' });
+    const state = stateAt(express.days + 1, express.target - 1);
+    assert.equal(charter.check(state, 0), 'lost');
+    assert.equal(charter.reason, 'deadline');
+    const copy = resultText(charter, state, 0);
+    assert.match(copy, /target was not reached/);
+    assert.doesNotMatch(copy, /you reached/i);
 });
 
 test('an express charter round-trips its charterId through the save payload', () => {
