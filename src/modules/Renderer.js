@@ -3,6 +3,7 @@ import { estimateLabelWidth, LABEL_FONT_SIZE, layoutLabels } from './LabelLayout
 import { aiRouteStyle, routeColorForGood, routeLegend } from './RouteColors.js';
 import { tripProgress } from './Economy.js';
 import { pointOnPath, visualPosition } from './Motion.js';
+import { tierMarker } from './TierBuyPanel.js';
 import {
     createStarfield,
     hexToRgba,
@@ -293,9 +294,10 @@ export class Renderer {
                     fraction: drawnFraction,
                 });
 
-                ctx.fillStyle = '#fff2a8';
+                const marker = tierMarker(vehicle.tier);
+                ctx.fillStyle = marker.color;
                 ctx.beginPath();
-                ctx.arc(vx, vy, 4, 0, Math.PI * 2);
+                ctx.arc(vx, vy, marker.radius, 0, Math.PI * 2);
                 ctx.fill();
                 ctx.strokeStyle = color;
                 ctx.lineWidth = 1;

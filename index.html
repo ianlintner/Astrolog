@@ -122,8 +122,47 @@
                         <button id="btn-buy-warehouse" title="Cost: 20 000 credits">
                             Buy Warehouse (<span data-price="warehouseCost">20 000</span>cr)
                         </button>
+                        <div
+                            id="vehicle-tier-options"
+                            class="tier-options"
+                            role="group"
+                            aria-label="Transport tier"
+                        >
+                            <button
+                                type="button"
+                                class="tier-option"
+                                data-tier="scout"
+                                aria-pressed="false"
+                            >
+                                Scout
+                            </button>
+                            <button
+                                type="button"
+                                class="tier-option"
+                                data-tier="hauler"
+                                aria-pressed="true"
+                            >
+                                Hauler
+                            </button>
+                            <button
+                                type="button"
+                                class="tier-option"
+                                data-tier="liner"
+                                aria-pressed="false"
+                            >
+                                Liner
+                            </button>
+                        </div>
+                        <div
+                            id="vehicle-tier-tradeoff"
+                            class="tier-tradeoff"
+                            aria-live="polite"
+                        ></div>
                         <button id="btn-buy-vehicle" title="Cost: 240 000 credits">
-                            Buy Transport (<span data-price="vehicleCost">240 000</span>cr)
+                            Buy <span id="vehicle-tier-name">Hauler</span> (<span
+                                data-price="vehicleCost"
+                                >240 000</span
+                            >cr)
                         </button>
                         <button id="btn-buy-slot" title="Cost: 30 000 credits">
                             Buy Port Slot (<span data-price="portSlotCost">30 000</span>cr)

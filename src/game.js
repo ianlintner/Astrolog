@@ -283,7 +283,8 @@ class Game {
             this.aiCompetitorManager,
             this.random,
             this.charter,
-            this.onboarding
+            this.onboarding,
+            this.uiManager?.selectedTierId
         );
     }
 

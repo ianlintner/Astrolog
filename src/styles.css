@@ -870,7 +870,7 @@ button:active {
 
 .action-buttons {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 2px;
 }
 
@@ -882,6 +882,59 @@ button:active {
     white-space: normal;
     overflow-wrap: anywhere;
     min-width: 0;
+}
+
+.action-buttons > .tier-options,
+.action-buttons > .tier-tradeoff {
+    grid-column: 1 / -1;
+}
+
+.tier-options {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 2px;
+}
+
+.tier-options .tier-option {
+    margin: 0;
+    padding: 2px 0;
+    font-size: var(--font-xs);
+    line-height: 15px;
+    min-width: 0;
+    text-align: center;
+}
+
+.tier-option[aria-pressed='true'] {
+    border-color: var(--color-cyan);
+    color: var(--color-cyan);
+}
+
+.tier-unaffordable {
+    opacity: 0.55;
+}
+
+.tier-tradeoff {
+    display: grid;
+    gap: 1px;
+    font-size: var(--font-xs);
+    line-height: 14px;
+    color: var(--color-muted);
+}
+
+.tier-row {
+    padding: 1px var(--space-1);
+    border-left: 2px solid transparent;
+    overflow-wrap: anywhere;
+}
+
+.tier-row-selected {
+    border-left-color: var(--color-cyan);
+    color: var(--color-green);
+}
+
+.fleet-tier {
+    color: var(--color-cyan);
+    font-size: var(--font-xs);
 }
 
 .empty-note {
