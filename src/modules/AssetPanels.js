@@ -4,6 +4,7 @@
 import { netPerTrip, routeMargin, tripDays } from './Economy.js';
 import { confirmAction, toast } from './Notify.js';
 import { routeNetPerDay } from './Planner.js';
+import { getTier } from './VehicleTiers.js';
 
 export function renderRouteList(ctx) {
     const container = document.getElementById('route-list');
@@ -62,10 +63,11 @@ export function renderVehicleList(ctx) {
     ctx.vehicleManager.vehicles.forEach((v) => {
         const status = v.assignedRoute !== null ? 'Active' : 'Idle';
         const statusClass = v.assignedRoute !== null ? 'status-active' : 'status-idle';
+        const tier = getTier(v.tier);
 
         html += `
             <div class="item">
-                <strong>${v.name}</strong><br>
+                <strong>${v.name}</strong> <span class="fleet-tier">${tier.label}</span><br>
                 Capacity: ${v.capacity} units<br>
                 Status: <span class="${statusClass}">${status}</span>
             </div>

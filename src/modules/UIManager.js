@@ -12,6 +12,9 @@ import {
     renderVehicleList,
 } from './AssetPanels.js';
 import { renderSelectedSystem } from './SelectedSystemPanel.js';
+import { bestTradesFrom } from './Planner.js';
+import { bestComparisonRoute, tierTradeoffs } from './TierBuyPanel.js';
+import { getTier } from './VehicleTiers.js';
 
 export class UIManager {
     constructor(
@@ -33,6 +36,8 @@ export class UIManager {
         this.marketPressure = marketPressure;
         this.audio = audio;
         this.overlayOpen = false;
+        // The shop remembers the player's tier choice for the next purchase.
+        this.selectedTierId = BALANCE.defaultVehicleTier;
 
         this.selectedSystem = null;
         this.tooltip = document.getElementById('tooltip');
@@ -50,11 +55,14 @@ export class UIManager {
         this.setupCharterListeners();
         this.setupCharterGoalText();
         this.setupPriceText();
+        this.setupTierSelector();
+        this.refreshTierPanel();
     }
 
     // The map route planner (RoutePlannerPanel) re-reads live state on every UI refresh.
     setPlanner(planner) {
         this.planner = planner;
+        this.refreshTierPanel();
     }
 
     // The onboarding state and its panel are owned by Game; UIManager only wires
@@ -122,6 +130,81 @@ export class UIManager {
         if (days) days.textContent = BALANCE.charterDays;
     }
 
+    // Shared tier choice + trade-off readout. The buy button stays enabled so
+    // an unaffordable purchase still uses the existing error-toast path.
+    setupTierSelector() {
+        const options = document.getElementById('vehicle-tier-options');
+        if (!options) return;
+        options.addEventListener('click', (event) => {
+            const option = event.target.closest('[data-tier]');
+            if (!option || !getTier(option.dataset.tier).id) return;
+            this.selectVehicleTier(option.dataset.tier);
+        });
+    }
+
+    selectVehicleTier(tierId) {
+        const tier = getTier(tierId);
+        this.selectedTierId = tier.id;
+        this.refreshTierPanel();
+    }
+
+    // The comparison route: the best active player route, or the planner's best
+    // candidate when the player has no route yet. All numbers come from balance.
+    comparisonRoute() {
+        const ctx = this.planner?.ctx ?? null;
+        const candidates = ctx?.starSystemManager
+            ? bestTradesFrom(
+                  ctx,
+                  this.selectedSystem?.id ?? ctx.starSystemManager.starSystems[0]?.id,
+                  {
+                      limit: 1,
+                  }
+              )
+            : [];
+        return bestComparisonRoute(this.routeManager.routes ?? [], candidates);
+    }
+
+    refreshTierPanel() {
+        const tier = getTier(this.selectedTierId);
+        this.selectedTierId = tier.id;
+        const name = document.getElementById('vehicle-tier-name');
+        const price = document.querySelector('#btn-buy-vehicle [data-price="vehicleCost"]');
+        const button = document.getElementById('btn-buy-vehicle');
+        const options = document.getElementById('vehicle-tier-options');
+        const readout = document.getElementById('vehicle-tier-tradeoff');
+
+        if (name) name.textContent = tier.label;
+        if (price) price.textContent = this.formatNumber(tier.cost);
+        if (button) {
+            const affordable = this.gameState.credits >= tier.cost;
+            button.title = `Cost: ${this.formatNumber(tier.cost)} credits`;
+            button.classList.toggle('tier-unaffordable', !affordable);
+        }
+        if (options) {
+            for (const option of options.querySelectorAll('[data-tier]')) {
+                option.setAttribute('aria-pressed', String(option.dataset.tier === tier.id));
+                option.classList.toggle(
+                    'tier-unaffordable',
+                    this.gameState.credits < getTier(option.dataset.tier).cost
+                );
+            }
+        }
+        if (!readout) return;
+        const route = this.comparisonRoute();
+        const rows = tierTradeoffs(route);
+        const net = (row) => `${row.netPerDay >= 0 ? '+' : ''}${this.formatNumber(row.netPerDay)}`;
+        const compact = (value) => `${Math.floor(value / 1000)}k`;
+        readout.innerHTML = rows
+            .map(
+                (row) =>
+                    `<div class="tier-row${row.id === tier.id ? ' tier-row-selected' : ''}" data-tier-row="${row.id}" title="${this.formatNumber(row.cost)} credits">` +
+                    `<strong>${row.label}</strong> ${compact(row.cost)} cr · ` +
+                    `${row.capacity}u · ${row.daysPerHop.toFixed(2)}d/hop · ${net(row)}cr/day` +
+                    `</div>`
+            )
+            .join('');
+    }
+
     // Prices shown in buttons and help text come from BALANCE, never from the HTML.
     setupPriceText() {
         for (const el of document.querySelectorAll('[data-price]')) {
@@ -155,6 +238,8 @@ export class UIManager {
         this.saveManager = saveManager;
         this.saveCallback = saveCallback;
         this.resetCallback = resetCallback;
+        const savedTier = saveManager.loadGame()?.selectedTier;
+        if (savedTier) this.selectVehicleTier(savedTier);
         this.setupSaveButtonListeners();
     }
 
@@ -265,14 +350,18 @@ export class UIManager {
     }
 
     buyVehicle(button) {
-        if (!this.gameState.spend(BALANCE.vehicleCost)) {
+        const tier = getTier(this.selectedTierId);
+        if (!this.gameState.spend(tier.cost)) {
             toast('Not enough credits!', 'error');
             this.sfx('error');
             return;
         }
 
-        const vehicle = this.vehicleManager.createVehicle();
-        toast(`Transport purchased: ${vehicle.name} is now Idle.`, 'success');
+        const vehicle = this.vehicleManager.createVehicle(tier.id);
+        toast(
+            `${tier.id === BALANCE.defaultVehicleTier ? 'Transport' : tier.label} purchased: ${vehicle.name} is now Idle.`,
+            'success'
+        );
         this.sfx('purchase');
         this.notifyOnboarding('freighter', { vehicleCount: this.vehicleManager.getCount() });
         this.updateAll();
@@ -338,6 +427,7 @@ export class UIManager {
         this.updateRouteSelectors();
         this.updateRouteList();
         this.updateVehicleList();
+        this.refreshTierPanel();
         this.planner?.refresh();
     }
 

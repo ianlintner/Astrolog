@@ -42,6 +42,7 @@ export class SaveManager {
      * @param {Object} random - Seeded Random instance used for world/AI decisions
      * @param {Object} charter - Charter instance (win/lose state)
      * @param {Object} onboarding - Onboarding instance (first-run checklist)
+     * @param {string} selectedTier - Shop tier selected by the player (UI preference)
      * @returns {boolean} - Whether save was successful
      */
     saveGame(
@@ -52,7 +53,8 @@ export class SaveManager {
         aiCompetitorManager,
         random,
         charter,
-        onboarding = null
+        onboarding = null,
+        selectedTier = BALANCE.defaultVehicleTier
     ) {
         try {
             const saveData = {
@@ -61,6 +63,7 @@ export class SaveManager {
                 rng: random ? { seed: random.seed, state: random.getState() } : null,
                 charter: charter ? charter.serialize() : null,
                 onboarding: onboarding ? onboarding.serialize() : null,
+                selectedTier: selectedTier ?? BALANCE.defaultVehicleTier,
                 gameState: this.serializeGameState(gameState),
                 starSystems: this.serializeStarSystems(starSystemManager),
                 vehicles: this.serializeVehicles(vehicleManager),
