@@ -15,8 +15,30 @@
                 <p>
                     <span class="highlight">Your charter:</span> reach
                     <span id="charter-target-text">1 500 000</span> credits by Day
-                    <span id="charter-days-text">120</span> to win.
+                    <span id="charter-days-text">120</span><span id="charter-goal-extra"></span> to
+                    win.
                 </p>
+                <div id="charter-options" role="group" aria-label="Choose a charter">
+                    <button
+                        type="button"
+                        class="charter-option"
+                        data-charter="standard"
+                        aria-pressed="true"
+                    >
+                        <strong>Standard charter</strong>
+                        <small data-charter-summary></small>
+                    </button>
+                    <button
+                        type="button"
+                        class="charter-option"
+                        data-charter="express"
+                        aria-pressed="false"
+                    >
+                        <strong>Express charter</strong>
+                        <small data-charter-summary></small>
+                    </button>
+                </div>
+                <p id="charter-goal-hint">Standard: the original charter, no route requirement.</p>
                 <p>
                     You start with 2 depots, 2 transports (1 idle) and one earning route. Follow the
                     <span class="highlight">first-run checklist</span> on the charter HUD to place a

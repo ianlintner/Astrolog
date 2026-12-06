@@ -13,7 +13,7 @@ import { AICompetitorManager } from './modules/AICompetitor.js';
 import { SaveManager } from './modules/SaveManager.js';
 import { Random, seedFromSearch } from './modules/Random.js';
 import { createAudio, defaultStorage } from './modules/Audio.js';
-import { Charter, isBetterResult, resultFrom } from './modules/Charter.js';
+import { Charter, isBetterResult, resultFrom, bestResultKey } from './modules/Charter.js';
 import { Onboarding } from './modules/Onboarding.js';
 import { OnboardingPanel } from './modules/OnboardingPanel.js';
 import { WelcomeModal, readOnboarded, clearOnboarded } from './modules/Welcome.js';
@@ -22,9 +22,6 @@ import { advanceWorldDay, startNewWorld } from './modules/World.js';
 import { DAY_MS, dayProgress } from './modules/Motion.js';
 import { PanelSections } from './modules/PanelSections.js';
 import { PhoneDrawer } from './modules/PhoneDrawer.js';
-import { BALANCE } from './modules/balance.js';
-
-const BEST_RESULT_KEY = 'astrolog-best';
 
 class Game {
     constructor() {
@@ -210,9 +207,16 @@ class Game {
         this.updateDrawerSummary();
 
         // The modal opens on a brand-new first run; a saved game never reopens it,
-        // and #help-button still opens it on demand.
-        this.welcome = new WelcomeModal();
-        if (!savedGame && !readOnboarded()) this.welcome.show();
+        // and #help-button still opens it on demand. Choosing a different charter
+        // on Start restarts the world with that definition.
+        this.welcome = new WelcomeModal({
+            onStart: (charterId) => {
+                if (charterId !== this.charter.charterId) this.newCharter(charterId, true);
+                this.uiManager.updateAll();
+                this.updateDrawerSummary();
+            },
+        });
+        if (!savedGame && !readOnboarded()) this.welcome.show(this.charter.charterId);
 
         // An ended charter reopens on its result overlay (unless the player chose sandbox).
         if (this.charter.hasEnded && !this.charter.continued) {
@@ -309,7 +313,7 @@ class Game {
             .toString()
             .replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
         const percent = Math.round(
-            Math.max(0, Math.min(100, (this.gameState.credits / BALANCE.charterTarget) * 100))
+            Math.max(0, Math.min(100, (this.gameState.credits / this.charter.target) * 100))
         );
         summary.textContent = `${credits} cr · Day ${this.gameState.day} · ${percent}%`;
     }
@@ -356,7 +360,10 @@ class Game {
         this.dayStartedAt = Date.now();
         this.frozenDayProgress = null;
 
-        const transition = this.charter.check(this.gameState);
+        const transition = this.charter.check(
+            this.gameState,
+            this.routeManager.getActiveRoutes().length
+        );
         if (transition) this.onCharterEnd();
     }
 
@@ -369,9 +376,13 @@ class Game {
         this.audio.play(this.charter.isWon ? 'win' : 'lose');
     }
 
+    bestResultKey() {
+        return bestResultKey(this.charter.charterId);
+    }
+
     readBestResult() {
         try {
-            const raw = localStorage.getItem(BEST_RESULT_KEY);
+            const raw = localStorage.getItem(this.bestResultKey());
             return raw ? JSON.parse(raw) : null;
         } catch {
             return null;
@@ -380,7 +391,7 @@ class Game {
 
     writeBestResult(result) {
         try {
-            localStorage.setItem(BEST_RESULT_KEY, JSON.stringify(result));
+            localStorage.setItem(this.bestResultKey(), JSON.stringify(result));
         } catch {
             // Best result is a nicety; blocked storage must not break play.
         }
@@ -395,7 +406,8 @@ class Game {
     }
 
     // Fresh world, new random seed and no page reload: reuse the manager instances.
-    newCharter() {
+    // `keepWelcomeHidden` is used when the choice came from the welcome modal itself.
+    newCharter(charterId = 'standard', keepWelcomeHidden = false) {
         this.saveManager.deleteSave();
         this.random = new Random(crypto.getRandomValues(new Uint32Array(1))[0]);
         this.starSystemManager.random = this.random;
@@ -408,7 +420,7 @@ class Game {
         this.routeManager.routes = [];
         this.aiCompetitorManager.aiPlayers = [];
         this.marketPressure.reset();
-        this.charter = new Charter();
+        this.charter = new Charter({ charterId });
 
         this.uiManager.setCharter(this.charter);
         this.uiManager.hideCharterOverlay();
@@ -422,7 +434,7 @@ class Game {
         this.renderer.centerCamera(750, 750);
         this.uiManager.setSelectedSystem(this.initialStartingSystem);
         this.uiManager.updateAll();
-        this.welcome.show();
+        if (!keepWelcomeHidden) this.welcome.show(this.charter.charterId);
         this.saveGame();
     }
 

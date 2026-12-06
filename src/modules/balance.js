@@ -18,9 +18,37 @@ export const VEHICLE_TIERS = Object.freeze({
 
 export const DEFAULT_VEHICLE_TIER = 'hauler';
 
+// Charter definitions. Every target, deadline and route requirement lives here;
+// AS-CONTENT:4 may tune only the express numbers after measuring the sim.
+export const CHARTERS = Object.freeze({
+    standard: Object.freeze({
+        id: 'standard',
+        label: 'Standard charter',
+        target: 1500000,
+        days: 120,
+        minActiveRoutes: 0,
+    }),
+    express: Object.freeze({
+        id: 'express',
+        label: 'Express charter',
+        target: 2000000,
+        days: 100,
+        minActiveRoutes: 3,
+    }),
+});
+
+export const DEFAULT_CHARTER = 'standard';
+
+// Resolve an id from a save/URL, falling back to the original charter.
+export function getCharter(id) {
+    return CHARTERS[id] ?? CHARTERS[DEFAULT_CHARTER];
+}
+
 export const BALANCE = Object.freeze({
     defaultVehicleTier: DEFAULT_VEHICLE_TIER,
     vehicleTiers: VEHICLE_TIERS,
+    defaultCharter: DEFAULT_CHARTER,
+    charters: CHARTERS,
 
     // Trip length and running costs.
     baseDays: 1,
@@ -43,9 +71,10 @@ export const BALANCE = Object.freeze({
     aiPlayerLaneBias: 0.5,
     portSlotCost: 30000,
 
-    // Charter: reach charterTarget credits by charterDays (5 s/day => 120 days ~ 10 min).
-    charterTarget: 1500000,
-    charterDays: 120,
+    // Charter aliases: the standard charter keeps today's values exactly.
+    // Prefer the active definition (charter.definition) in new code.
+    charterTarget: CHARTERS.standard.target,
+    charterDays: CHARTERS.standard.days,
 
     // purchase prices
     depotCost: 4000,

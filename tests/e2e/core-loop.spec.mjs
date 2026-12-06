@@ -189,7 +189,7 @@ test('core loop: seed, build a route, advance time, save and reset', async ({ pa
     const persisted = await page.evaluate(() =>
         JSON.parse(localStorage.getItem('space-logistics-tycoon-save'))
     );
-    expect(persisted?.version).toBe(5);
+    expect(persisted?.version).toBe(6);
     expect(persisted?.gameState?.day).toBe(after.day);
     expect(persisted?.gameState?.credits).toBe(after.credits);
 

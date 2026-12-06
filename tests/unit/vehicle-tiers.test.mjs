@@ -179,7 +179,7 @@ test('v5 saves without a tier restore as the default tier', () => {
             true
         );
         const saved = manager.loadGame();
-        assert.equal(saved.version, 5);
+        assert.equal(saved.version, 6);
         assert.equal(saved.vehicles[0].tier, 'hauler');
         assert.equal(saved.aiPlayers[0].vehicles[0].tier, 'scout');
 
