@@ -1032,7 +1032,7 @@ button:active {
         right: 0;
         bottom: 0;
         width: 100vw;
-        max-height: 70dvh;
+        max-height: 55dvh;
         height: 56px;
         padding: 0;
         border-left: 0;
@@ -1043,8 +1043,8 @@ button:active {
     }
 
     #ui-panel.drawer-expanded {
-        height: 70dvh;
-        padding: 0 var(--space-2) var(--space-2);
+        height: 55dvh;
+        padding: 0 var(--space-2) calc(var(--space-2) + env(safe-area-inset-bottom, 0px));
         overflow-y: auto;
     }
 
@@ -1057,7 +1057,8 @@ button:active {
         z-index: 2;
         min-height: 0;
         height: 54px;
-        padding: var(--space-1) var(--space-2);
+        padding: var(--space-1) var(--space-2)
+            calc(var(--space-1) + env(safe-area-inset-bottom, 0px) / 2);
         background: var(--color-panel);
         border-bottom: 1px solid #003300;
         white-space: nowrap;
@@ -1151,5 +1152,29 @@ button:active {
     .system-stats,
     .system-goods {
         grid-template-columns: 1fr;
+    }
+
+    /* AS-POLISH:2 - every drawer control is a finger-sized touch target. */
+    #ui-panel button,
+    #ui-panel .tier-option,
+    #ui-panel .best-trade-plan,
+    #ui-panel details > summary {
+        min-height: 44px;
+    }
+
+    #ui-panel #onboarding-dismiss,
+    #ui-panel .action-buttons button,
+    #ui-panel .tier-option,
+    #ui-panel .best-trade-plan,
+    #ui-panel #btn-plan-from,
+    #ui-panel #btn-create-route,
+    #ui-panel #btn-save-game,
+    #ui-panel #btn-reset-game,
+    #ui-panel #btn-buy-exclusive,
+    #ui-panel .route-close-btn {
+        box-sizing: border-box;
+        max-width: 100%;
+        min-height: 44px;
+        line-height: 20px;
     }
 }

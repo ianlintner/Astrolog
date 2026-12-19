@@ -23,6 +23,27 @@ export function labelBox(text, centerX, baselineY, fontSize = LABEL_FONT_SIZE) {
     };
 }
 
+// Keep a label inside the visible canvas (with a small margin). Renderer
+// supplies top/bottom insets so labels clear the HUD buttons and the legend.
+export function clampLabelBox(box, width, height, { margin = 4, top = 0, bottom = 0 } = {}) {
+    const minLeft = margin;
+    const maxRight = Math.max(minLeft, width - margin);
+    const minTop = margin + top;
+    const maxBottom = Math.max(minTop, height - margin - bottom);
+    const boxWidth = box.right - box.left;
+    const boxHeight = box.bottom - box.top;
+    let left = Math.min(Math.max(box.left, minLeft), Math.max(minLeft, maxRight - boxWidth));
+    let topEdge = Math.min(Math.max(box.top, minTop), Math.max(minTop, maxBottom - boxHeight));
+    left = Math.max(minLeft, left);
+    topEdge = Math.max(minTop, topEdge);
+    return {
+        left,
+        top: topEdge,
+        right: left + boxWidth,
+        bottom: topEdge + boxHeight,
+    };
+}
+
 export function boxesOverlap(a, b, padding = 0) {
     return (
         a.left - padding < b.right &&

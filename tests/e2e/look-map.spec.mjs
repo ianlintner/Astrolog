@@ -162,6 +162,45 @@ test('map art: parallax, glow, markers, labels and good-coloured routes at 1280x
     expect(dialogs, `native dialogs: ${dialogs.join('; ')}`).toEqual([]);
 });
 
+test('map starts framed on the selected system and legend collapses on click', async ({ page }) => {
+    const { errors } = watchPage(page);
+    await startGame(page);
+    expect(page.viewportSize()).toEqual({ width: 1280, height: 720 });
+
+    const start = await page.evaluate(() => {
+        const game = window.__astrolog;
+        const point = game.renderer.worldToScreen(
+            game.initialStartingSystem.x,
+            game.initialStartingSystem.y
+        );
+        return {
+            point,
+            width: game.renderer.width,
+            height: game.renderer.height,
+            legendExpanded: game.renderer.legendExpanded,
+            box: game.renderer.legendHitBox(),
+        };
+    });
+    expect(start.point.x).toBeGreaterThan(0);
+    expect(start.point.x).toBeLessThan(start.width);
+    expect(start.point.y).toBeGreaterThan(0);
+    expect(start.point.y).toBeLessThan(start.height);
+    expect(start.legendExpanded).toBe(true);
+
+    await page.mouse.click(
+        (start.box.left + start.box.right) / 2,
+        (start.box.top + start.box.bottom) / 2
+    );
+    expect(await page.evaluate(() => window.__astrolog.renderer.legendExpanded)).toBe(false);
+    const collapsed = await page.evaluate(() => window.__astrolog.renderer.legendHitBox());
+    await page.mouse.click(
+        (collapsed.left + collapsed.right) / 2,
+        (collapsed.top + collapsed.bottom) / 2
+    );
+    expect(await page.evaluate(() => window.__astrolog.renderer.legendExpanded)).toBe(true);
+    expect(errors, `page/console errors: ${errors.join('; ')}`).toEqual([]);
+});
+
 test('map end state: charter result overlay over the styled map at 1280x720', async ({ page }) => {
     const { errors, dialogs } = watchPage(page);
     await startGame(page);

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
     boxesOverlap,
+    clampLabelBox,
     estimateLabelWidth,
     labelBox,
     LABEL_FONT_SIZE,
@@ -32,6 +33,22 @@ test('box overlap is strict at edges and grows with padding', () => {
     assert.equal(boxesOverlap(a, touching), false);
     assert.equal(boxesOverlap(a, overlapping), true);
     assert.equal(boxesOverlap(a, touching, 2), true);
+});
+
+test('clamped label boxes stay inside the viewport and clear HUD/legend insets', () => {
+    const width = 390;
+    const height = 700;
+    const options = { margin: 4, top: 52, bottom: 56 };
+    for (const x of [-200, 0, 200, 389, 700]) {
+        for (const y of [-100, 20, 350, 690, 900]) {
+            const box = clampLabelBox(boxAt(x, y), width, height, options);
+            assert.ok(box.left >= 0 && box.right <= width, `${x},${y} x bounds`);
+            assert.ok(
+                box.top >= options.top && box.bottom <= height - options.bottom,
+                `${x},${y} y bounds`
+            );
+        }
+    }
 });
 
 test('normal labels hide below the zoom threshold', () => {

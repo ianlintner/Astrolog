@@ -1,5 +1,5 @@
 // Renderer.js - Canvas rendering engine
-import { estimateLabelWidth, LABEL_FONT_SIZE, layoutLabels } from './LabelLayout.js';
+import { clampLabelBox, estimateLabelWidth, LABEL_FONT_SIZE, layoutLabels } from './LabelLayout.js';
 import { aiRouteStyle, routeColorForGood, routeLegend } from './RouteColors.js';
 import { tripProgress } from './Economy.js';
 import { pointOnPath, visualPosition } from './Motion.js';
@@ -23,6 +23,11 @@ export class Renderer {
     ) {
         this.canvas = canvas;
         this.ctx = canvas.getContext('2d');
+        // Logical (CSS pixel) size. The backing store may be DPR-scaled; all
+        // camera maths and overlays stay in CSS pixels.
+        this.logicalWidth = canvas.width;
+        this.logicalHeight = canvas.height;
+        this.dpr = 1;
         this.starSystemManager = starSystemManager;
         this.gameState = gameState;
         this.vehicleManager = vehicleManager;
@@ -45,6 +50,9 @@ export class Renderer {
 
         this.selectedSystem = null;
         this.plan = null;
+        // Canvas legend starts compact on touch-sized viewports; tapping its
+        // pill expands it. Desktop keeps the old always-expanded behaviour.
+        this.legendExpanded = !this.touchMode && this.logicalWidth > 600;
 
         // Procedural art is generated once. Both caches are keyed so panning and
         // zooming never allocate gradients or re-measure label text per frame.
@@ -63,6 +71,67 @@ export class Renderer {
         this.lastVehiclePoints = new Map();
     }
 
+    setViewport(width, height, dpr = 1) {
+        const wasPhone = this.logicalWidth <= 600;
+        this.logicalWidth = width;
+        this.logicalHeight = height;
+        this.dpr = dpr;
+        // Crossing the touch/desktop boundary resets to that layout's default.
+        if (wasPhone !== width <= 600) this.legendExpanded = width > 600;
+    }
+
+    get width() {
+        return this.logicalWidth;
+    }
+
+    get height() {
+        return this.logicalHeight;
+    }
+
+    toggleLegend() {
+        this.legendExpanded = !this.legendExpanded;
+        return this.legendExpanded;
+    }
+
+    // Screen-space hit box of the legend pill/panel (CSS pixels).
+    legendHitBox() {
+        if (this.logicalWidth <= 600 || this.touchMode) {
+            return {
+                left: 8,
+                top: this.logicalHeight - 48,
+                right: 116,
+                bottom: this.logicalHeight - 8,
+            };
+        }
+        if (!this.legendExpanded) {
+            return {
+                left: 8,
+                top: this.logicalHeight - 48,
+                right: 116,
+                bottom: this.logicalHeight - 8,
+            };
+        }
+        const ctx = this.ctx;
+        ctx.font = 'bold 12px "Courier New", monospace';
+        const rows = this.legendRows();
+        const textWidth = rows.length
+            ? Math.max(...rows.map((row) => ctx.measureText(row.label).width))
+            : 0;
+        const panelWidth = textWidth + 54;
+        const panelHeight = 30 + rows.length * 16;
+        return {
+            left: 8,
+            top: this.logicalHeight - panelHeight - 8,
+            right: 8 + panelWidth,
+            bottom: this.logicalHeight - 8,
+        };
+    }
+
+    isLegendHit(x, y) {
+        const box = this.legendHitBox();
+        return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+    }
+
     setSelectedSystem(system) {
         this.selectedSystem = system;
     }
@@ -73,8 +142,8 @@ export class Renderer {
     }
 
     centerCamera(centerX, centerY) {
-        this.camera.x = -(centerX - this.canvas.width / 2);
-        this.camera.y = -(centerY - this.canvas.height / 2);
+        this.camera.x = -(centerX - this.logicalWidth / 2);
+        this.camera.y = -(centerY - this.logicalHeight / 2);
         this.camera.targetX = this.camera.x;
         this.camera.targetY = this.camera.y;
     }
@@ -130,8 +199,10 @@ export class Renderer {
         const ctx = this.ctx;
         const cam = this.camera;
 
+        // All drawing below uses CSS pixels; the backing store is DPR-scaled.
+        if (this.dpr !== 1) ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
         ctx.fillStyle = '#05070d';
-        ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+        ctx.fillRect(0, 0, this.logicalWidth, this.logicalHeight);
 
         this.renderStarfield(ctx);
         this.refreshRivalSystems();
@@ -159,7 +230,8 @@ export class Renderer {
     // wrap inside a tile, so the field is endless without generating per frame.
     renderStarfield(ctx) {
         const { tile, layers } = this.starfield;
-        const { width, height } = this.canvas;
+        const width = this.logicalWidth;
+        const height = this.logicalHeight;
         for (const layer of layers) {
             const offsetX = wrap(-this.camera.x * layer.factor, tile);
             const offsetY = wrap(-this.camera.y * layer.factor, tile);
@@ -244,7 +316,7 @@ export class Renderer {
     }
 
     renderHyperLanes(ctx) {
-        ctx.strokeStyle = '#12432f';
+        ctx.strokeStyle = '#1e5f45';
         ctx.lineWidth = 1;
         this.starSystemManager.hyperLanes.forEach((lane) => {
             const sys1 = this.starSystemManager.starSystems[lane.from];
@@ -263,9 +335,21 @@ export class Renderer {
                 const vehicle = this.vehicleManager.getVehicle(route.vehicleId);
                 const color = routeColorForGood(route.good);
 
+                // Dark halo first, then the good's fixed lane colour, so the
+                // route stays legible over bright stars and the cyan depot.
+                ctx.strokeStyle = 'rgba(2, 10, 14, 0.85)';
+                ctx.lineWidth = 5;
+                ctx.beginPath();
+                for (let i = 0; i < route.path.length; i++) {
+                    const sys = this.starSystemManager.starSystems[route.path[i]];
+                    if (i === 0) ctx.moveTo(sys.x, sys.y);
+                    else ctx.lineTo(sys.x, sys.y);
+                }
+                ctx.stroke();
+
                 // Draw route path in the good's fixed lane colour.
                 ctx.strokeStyle = color;
-                ctx.lineWidth = 2.5;
+                ctx.lineWidth = 3;
                 ctx.beginPath();
 
                 for (let i = 0; i < route.path.length - 1; i++) {
@@ -426,16 +510,26 @@ export class Renderer {
 
             // Highlight selected system (kept from the original renderer).
             if (this.selectedSystem && this.selectedSystem.id === system.id) {
-                ctx.strokeStyle = '#ffe680';
-                ctx.lineWidth = 2;
+                const pulse = 0.5 + 0.5 * Math.sin(Date.now() / 420);
+                ctx.strokeStyle = `rgba(255, 230, 128, ${0.35 + pulse * 0.45})`;
+                ctx.lineWidth = 4;
+                ctx.beginPath();
+                ctx.arc(x, y, 22 + pulse * 3, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.strokeStyle = '#ffeb9a';
+                ctx.lineWidth = 2.5;
                 ctx.beginPath();
                 ctx.arc(x, y, 19, 0, Math.PI * 2);
                 ctx.stroke();
                 ctx.beginPath();
-                ctx.moveTo(x - 24, y);
-                ctx.lineTo(x - 20, y);
-                ctx.moveTo(x + 20, y);
-                ctx.lineTo(x + 24, y);
+                ctx.moveTo(x - 28, y);
+                ctx.lineTo(x - 21, y);
+                ctx.moveTo(x + 21, y);
+                ctx.lineTo(x + 28, y);
+                ctx.moveTo(x, y - 28);
+                ctx.lineTo(x, y - 21);
+                ctx.moveTo(x, y + 21);
+                ctx.lineTo(x, y + 28);
                 ctx.stroke();
             }
         });
@@ -444,7 +538,11 @@ export class Renderer {
     // Labels are drawn in screen space so they never scale below 12 px. Below
     // the zoom floor only selected/owned systems keep a label.
     renderLabels(ctx) {
-        const { width, height } = this.canvas;
+        const width = this.logicalWidth;
+        const height = this.logicalHeight;
+        // Keep labels clear of the HUD buttons and the legend pill/panel.
+        const legend = this.legendHitBox();
+        const insets = { margin: 4, top: 52, bottom: Math.max(0, height - legend.top) + 8 };
         const candidates = [];
 
         for (const system of this.starSystemManager.starSystems) {
@@ -466,12 +564,17 @@ export class Renderer {
                 x: point.x,
                 y: baseline,
                 keep,
-                box: {
-                    left: point.x - labelWidth / 2,
-                    right: point.x + labelWidth / 2,
-                    top: baseline - LABEL_FONT_SIZE - 4,
-                    bottom: baseline,
-                },
+                box: clampLabelBox(
+                    {
+                        left: point.x - labelWidth / 2,
+                        right: point.x + labelWidth / 2,
+                        top: baseline - LABEL_FONT_SIZE - 4,
+                        bottom: baseline,
+                    },
+                    width,
+                    height,
+                    insets
+                ),
             });
         }
 
@@ -479,6 +582,7 @@ export class Renderer {
         ctx.textAlign = 'center';
         for (const label of layoutLabels(candidates, { zoom: this.camera.zoom, padding: 3 })) {
             const box = label.box;
+            const centerX = (box.left + box.right) / 2;
             ctx.fillStyle = 'rgba(3,8,12,0.72)';
             ctx.fillRect(
                 box.left - 2,
@@ -487,18 +591,14 @@ export class Renderer {
                 box.bottom - box.top + 2
             );
             ctx.fillStyle = label.keep ? '#eaffea' : '#a8d9b8';
-            ctx.fillText(label.text, label.x, label.y);
+            ctx.fillText(label.text, centerX, box.bottom - 2);
         }
     }
 
-    // Small canvas legend: one swatch per good on an active player lane, plus
-    // one per rival, so every line colour on the map has a name.
-    renderLegend(ctx) {
-        const active = this.routeManager.routes.filter((route) => route.active);
+    legendRows() {
+        const active = this.routeManager?.routes?.filter((route) => route.active) ?? [];
         const rivals = this.aiCompetitorManager ? this.aiCompetitorManager.getAllAIPlayers() : [];
-        if (active.length === 0 && rivals.length === 0) return;
-
-        const rows = [
+        return [
             ...routeLegend(active.map((route) => route.good)).map((entry) => ({
                 color: entry.color,
                 label: entry.label,
@@ -510,14 +610,41 @@ export class Renderer {
                 dash: aiRouteStyle(index).dash,
             })),
         ];
+    }
+
+    // Small canvas legend: one swatch per good on an active player lane, plus
+    // one per rival, so every line colour on the map has a name. Tapping the
+    // pill collapses/expands it; desktop starts expanded.
+    renderLegend(ctx) {
+        const rows = this.legendRows();
+        if (rows.length === 0) return;
+
+        const left = this.logicalWidth <= 600 || this.touchMode ? 8 : 10;
+        const bottom = this.logicalHeight - (left === 8 ? 8 : 10);
+
+        if (!this.legendExpanded) {
+            const label = 'Lanes';
+            const width = 108;
+            const height = 40;
+            const top = bottom - height;
+            ctx.fillStyle = 'rgba(4,10,14,0.86)';
+            ctx.fillRect(left, top, width, height);
+            ctx.strokeStyle = 'rgba(90,200,130,0.55)';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(left + 0.5, top + 0.5, width - 1, height - 1);
+            ctx.fillStyle = '#d8f3df';
+            ctx.font = 'bold 14px "Courier New", monospace';
+            ctx.textAlign = 'left';
+            ctx.fillText(`▸ ${label}`, left + 10, top + 25);
+            return;
+        }
 
         ctx.font = 'bold 12px "Courier New", monospace';
         ctx.textAlign = 'left';
         const textWidth = Math.max(...rows.map((row) => ctx.measureText(row.label).width));
         const panelWidth = textWidth + 54;
         const panelHeight = 24 + rows.length * 16 + 6;
-        const left = 10;
-        const top = this.canvas.height - panelHeight - 10;
+        const top = bottom - panelHeight;
 
         ctx.fillStyle = 'rgba(4,10,14,0.82)';
         ctx.fillRect(left, top, panelWidth, panelHeight);
@@ -526,7 +653,12 @@ export class Renderer {
         ctx.strokeRect(left + 0.5, top + 0.5, panelWidth - 1, panelHeight - 1);
 
         ctx.fillStyle = '#d8f3df';
-        ctx.fillText('CARGO LANES', left + 10, top + 16);
+        ctx.font = 'bold 12px "Courier New", monospace';
+        ctx.fillText(
+            this.touchMode || this.logicalWidth <= 600 ? '▾ CARGO LANES' : 'CARGO LANES',
+            left + 10,
+            top + 16
+        );
         rows.forEach((row, index) => {
             const y = top + 34 + index * 16;
             ctx.strokeStyle = row.color;
@@ -571,22 +703,39 @@ export class Renderer {
     }
 
     renderInstructions(ctx) {
-        ctx.fillStyle = '#9fe6b0';
-        ctx.font = '12px "Courier New", monospace';
-        ctx.textAlign = 'left';
+        // Keep both full phrases in source; on a phone the short pill is used
+        // so the hint never runs under the mute/help buttons at 390 px.
         const hint = this.touchMode
-            ? 'Drag to pan | Pinch to zoom | Tap a system'
+            ? 'Pan · Pinch · Tap star'
             : 'Drag to pan | Scroll to zoom | Click systems to select';
-        ctx.fillText(hint, 10, 20);
+        const touchHint = 'Drag to pan | Pinch to zoom | Tap a system';
+        ctx.font = '12px "Courier New", monospace';
+        const usedHint =
+            this.touchMode && ctx.measureText(touchHint).width + 20 > this.logicalWidth - 160
+                ? hint
+                : this.touchMode
+                  ? touchHint
+                  : hint;
+        const width = ctx.measureText(usedHint).width + 16;
+        ctx.fillStyle = 'rgba(3,8,12,0.62)';
+        ctx.fillRect(6, 6, Math.min(width, this.logicalWidth - 160), 24);
+        ctx.fillStyle = '#9fe6b0';
+        ctx.textAlign = 'left';
+        ctx.fillText(usedHint, 10, 22);
     }
 
-    findSystemAtPosition(worldX, worldY) {
+    // Nearest star within a screen-space-equivalent radius (CSS px / zoom).
+    findSystemAtPosition(worldX, worldY, hitRadius) {
+        const radius = hitRadius ?? 14 / Math.max(0.3, this.camera.zoom);
+        let best = null;
+        let bestDistance = radius;
         for (const system of this.starSystemManager.starSystems) {
             const dist = Math.hypot(system.x - worldX, system.y - worldY);
-            if (dist < 8) {
-                return system;
+            if (dist <= bestDistance) {
+                best = system;
+                bestDistance = dist;
             }
         }
-        return null;
+        return best;
     }
 }

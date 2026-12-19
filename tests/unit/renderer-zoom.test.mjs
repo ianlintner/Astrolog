@@ -37,3 +37,37 @@ test('zoomCamera without a focal keeps the original origin-zoom behaviour', () =
     assert.equal(renderer.camera.x, 0);
     assert.equal(renderer.camera.y, 0);
 });
+
+test('nearest-star hit test picks the closest star and scales with zoom', () => {
+    const renderer = makeRenderer();
+    renderer.starSystemManager = {
+        starSystems: [
+            { id: 1, x: 0, y: 0 },
+            { id: 2, x: 10, y: 0 },
+            { id: 3, x: 40, y: 0 },
+        ],
+    };
+    assert.equal(renderer.findSystemAtPosition(9, 0, 15).id, 2);
+    assert.equal(renderer.findSystemAtPosition(0.5, 0, 15).id, 1);
+    assert.equal(renderer.findSystemAtPosition(25, 0, 5), null);
+    // A wider screen-space radius at low zoom reaches the same world point.
+    renderer.camera.zoom = 0.5;
+    assert.equal(renderer.findSystemAtPosition(9, 0, 22 / 0.5).id, 2);
+    assert.equal(renderer.findSystemAtPosition(9, 0, 22 / 1).id, 2);
+});
+
+test('legend toggles cleanly and exposes a tap box', () => {
+    const renderer = makeRenderer();
+    renderer.setViewport(390, 700, 1);
+    renderer.ctx.measureText = (text) => ({ width: text.length * 7 });
+    assert.equal(renderer.legendExpanded, false);
+    const box = renderer.legendHitBox();
+    assert.ok(box.top > 0 && box.bottom <= renderer.height);
+    assert.equal(
+        renderer.isLegendHit((box.left + box.right) / 2, (box.top + box.bottom) / 2),
+        true
+    );
+    assert.equal(renderer.toggleLegend(), true);
+    assert.equal(renderer.legendExpanded, true);
+    assert.equal(renderer.toggleLegend(), false);
+});
