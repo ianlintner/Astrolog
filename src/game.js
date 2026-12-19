@@ -117,10 +117,14 @@ class Game {
             this.aiCompetitorManager
         );
 
-        // Center camera on the star field
-        const gridSize = 10;
-        const cellSize = 150;
-        this.renderer.centerCamera((gridSize * cellSize) / 2, (gridSize * cellSize) / 2);
+        // Keep the canvas CSS size and backing store in sync after the
+        // renderer exists so camera maths uses logical (CSS) pixels.
+        this.resizeCanvas();
+        // Frame the player's starting system (and its depot/route) rather than
+        // the middle of the grid, so the selected star is visible on load.
+        const start = this.initialStartingSystem;
+        if (start) this.renderer.centerCamera(start.x, start.y);
+        else this.renderer.centerCamera(750, 750);
 
         // Initialize UI manager
         this.uiManager = new UIManager(
@@ -308,8 +312,14 @@ class Game {
 
     resizeCanvas() {
         const container = document.getElementById('canvas-container');
-        this.canvas.width = container.clientWidth;
-        this.canvas.height = container.clientHeight;
+        const width = container.clientWidth;
+        const height = container.clientHeight;
+        const dpr = Math.min(3, Math.max(1, window.devicePixelRatio || 1));
+        this.canvas.style.width = `${width}px`;
+        this.canvas.style.height = `${height}px`;
+        this.canvas.width = Math.round(width * dpr);
+        this.canvas.height = Math.round(height * dpr);
+        if (this.renderer) this.renderer.setViewport(width, height, dpr);
     }
 
     updateDrawerSummary() {
@@ -437,7 +447,11 @@ class Game {
             starterVehicles: this.starterVehicles,
         });
         this.renderer.setSelectedSystem(null);
-        this.renderer.centerCamera(750, 750);
+        if (this.initialStartingSystem) {
+            this.renderer.centerCamera(this.initialStartingSystem.x, this.initialStartingSystem.y);
+        } else {
+            this.renderer.centerCamera(750, 750);
+        }
         this.uiManager.setSelectedSystem(this.initialStartingSystem);
         this.uiManager.updateAll();
         if (!keepWelcomeHidden) this.welcome.show(this.charter.charterId);

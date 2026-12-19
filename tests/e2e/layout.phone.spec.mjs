@@ -123,18 +123,17 @@ test('phone layout: drawer handle and hints stay inside the viewport', async ({ 
         const canvas = document.getElementById('gameCanvas');
         const canvasRect = canvas.getBoundingClientRect();
         const ctx = canvas.getContext('2d');
-        ctx.font = '12px "Courier New", monospace';
         const renderer = window.__astrolog.renderer;
-        const text = renderer.touchMode
-            ? 'Drag to pan | Pinch to zoom | Tap a system'
-            : 'Drag to pan | Scroll to zoom | Click systems to select';
+        const hintBox = renderer.instructionHintBox(ctx);
         return {
             handle: box('#drawer-handle'),
             toggle: box('#drawer-toggle'),
             help: box('#help-button'),
             hint: {
-                left: canvasRect.left + 10,
-                right: canvasRect.left + 10 + ctx.measureText(text).width,
+                left: canvasRect.left + hintBox.left,
+                right: canvasRect.left + hintBox.right,
+                text: hintBox.text,
+                maxRight: canvasRect.left + renderer.width - 160,
             },
         };
     });
@@ -144,14 +143,14 @@ test('phone layout: drawer handle and hints stay inside the viewport', async ({ 
         expect(box.top, `${name} top ${box.top}`).toBeGreaterThanOrEqual(-0.5);
         expect(box.bottom, `${name} bottom ${box.bottom}`).toBeLessThanOrEqual(844.5);
     }
-    const instructions = await page.evaluate(() =>
-        window.__astrolog.renderer.renderInstructions.toString()
+    expect(boxes.hint.right, `hint right ${boxes.hint.right}`).toBeLessThanOrEqual(
+        boxes.hint.maxRight
     );
-    const touchHint = instructions.toLowerCase();
-    expect(touchHint).toContain('pinch to zoom');
-    expect(touchHint).toContain('tap a system');
-    expect(instructions).toContain('this.touchMode');
     expect(boxes.hint.right, `hint right ${boxes.hint.right}`).toBeLessThan(boxes.help.left);
+    // The phone hint is the short form; its actual drawn text must not be the
+    // long desktop phrase that would collide with the fixed buttons.
+    expect(boxes.hint.text).toMatch(/pan|pinch|tap/i);
+    expect(boxes.hint.text.split('|').length).toBeLessThanOrEqual(2);
 });
 
 test('phone layout: full-width canvas, contained overlays and bottom drawer', async ({ page }) => {
@@ -284,4 +283,103 @@ test('phone layout: start a route by tapping the map and confirm it', async ({ p
     await expect(page.locator('#route-list')).toContainText('Net/day:');
     expect(await noHorizontalOverflow(page), 'overflow after route creation').toBe(true);
     expect(errors, `page/console errors: ${errors.join('; ')}`).toEqual([]);
+});
+
+test('AS-POLISH:2 phone: 55dvh drawer, 44px controls, framed start and tap-legend', async ({
+    page,
+}) => {
+    await boot(page);
+
+    const start = await page.evaluate(() => {
+        const game = window.__astrolog;
+        const point = game.renderer.worldToScreen(
+            game.initialStartingSystem.x,
+            game.initialStartingSystem.y
+        );
+        const rect = game.canvas.getBoundingClientRect();
+        return { point, width: rect.width, height: rect.height };
+    });
+    expect(start.point.x).toBeGreaterThanOrEqual(0);
+    expect(start.point.x).toBeLessThanOrEqual(start.width);
+    expect(start.point.y).toBeGreaterThanOrEqual(0);
+    expect(start.point.y).toBeLessThanOrEqual(start.height);
+
+    // Legend starts compact; a tap on its pill expands it, another collapses.
+    const collapsed = await page.evaluate(() => window.__astrolog.renderer.legendExpanded);
+    expect(collapsed).toBe(false);
+    const box = await page.evaluate(() => window.__astrolog.renderer.legendHitBox());
+    const canvasRect = await page.locator('#gameCanvas').boundingBox();
+    const midX = canvasRect.x + (box.left + box.right) / 2;
+    const midY = canvasRect.y + (box.top + box.bottom) / 2;
+    await page.touchscreen.tap(midX, midY);
+    expect(await page.evaluate(() => window.__astrolog.renderer.legendExpanded)).toBe(true);
+    await page.touchscreen.tap(midX, midY);
+    expect(await page.evaluate(() => window.__astrolog.renderer.legendExpanded)).toBe(false);
+
+    // HUD hint must stay left of the mute/help button cluster. Read the
+    // renderer's own box and verify it against the rect actually painted.
+    const hint = await page.evaluate(() => {
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const renderer = window.__astrolog.renderer;
+        const rects = [];
+        const original = ctx.fillRect.bind(ctx);
+        ctx.fillRect = (x, y, w, h) => {
+            rects.push({ left: x, top: y, right: x + w, bottom: y + h });
+            original(x, y, w, h);
+        };
+        let box;
+        try {
+            box = renderer.instructionHintBox(ctx);
+            renderer.renderInstructions(ctx);
+        } finally {
+            ctx.fillRect = original;
+        }
+        const drawn = rects.find((r) => r.top === 6 && r.left === 6);
+        return {
+            right: box.right,
+            drawnRight: drawn?.right ?? null,
+            text: box.text,
+            width: renderer.width,
+        };
+    });
+    expect(hint.drawnRight).toBe(hint.right);
+    const help = await page.locator('#help-button').boundingBox();
+    const mute = await page.locator('#btn-mute').boundingBox();
+    expect(hint.right).toBeLessThan(Math.min(help.x, mute.x));
+
+    await page.locator('#drawer-toggle').click();
+    const panelHeight = await page
+        .locator('#ui-panel')
+        .evaluate((el) => el.getBoundingClientRect().height);
+    expect(panelHeight).toBeLessThanOrEqual(844 * 0.58);
+
+    const small = await page.evaluate(() => {
+        const panel = document.getElementById('ui-panel');
+        const selectors = [
+            '#onboarding-dismiss',
+            '.action-buttons button',
+            '.tier-option',
+            '.best-trade-plan',
+            '#btn-plan-from',
+            '#btn-create-route',
+            '#btn-save-game',
+            '#btn-reset-game',
+            '#btn-buy-exclusive',
+            '.route-close-btn',
+            'details > summary',
+        ];
+        return selectors.flatMap((selector) =>
+            [...panel.querySelectorAll(selector)]
+                .filter((el) => el.getBoundingClientRect().height > 0)
+                .filter((el) => {
+                    const r = el.getBoundingClientRect();
+                    return r.bottom <= window.innerHeight && r.top >= 44;
+                })
+                .filter((el) => el.getBoundingClientRect().height < 44)
+                .map((el) => `${selector}: ${el.getBoundingClientRect().height}`)
+        );
+    });
+    expect(small, `undersized touch targets: ${small.join(', ')}`).toEqual([]);
+    expect(await noHorizontalOverflow(page), 'overflow with 44px controls').toBe(true);
 });

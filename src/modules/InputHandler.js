@@ -34,10 +34,25 @@ export class InputHandler {
         return { x: e.clientX - rect.left, y: e.clientY - rect.top };
     }
 
-    systemAt(e) {
+    systemAt(e, pointerType) {
         const { x, y } = this.localPoint(e);
+        if (this.renderer.isLegendHit?.(x, y)) return null;
         const world = this.renderer.screenToWorld(x, y);
-        return this.renderer.findSystemAtPosition(world.x, world.y);
+        const touch = pointerType === 'touch' || pointerType === 'pen';
+        const radiusPx = touch ? 22 : 14;
+        return this.renderer.findSystemAtPosition(
+            world.x,
+            world.y,
+            radiusPx / Math.max(0.3, this.renderer.camera.zoom)
+        );
+    }
+
+    // A tap on the canvas legend toggles it without selecting a star behind it.
+    toggleLegendAt(e) {
+        const { x, y } = this.localPoint(e);
+        if (!this.renderer.isLegendHit?.(x, y)) return false;
+        this.renderer.toggleLegend();
+        return true;
     }
 
     activePointers() {
@@ -74,7 +89,8 @@ export class InputHandler {
         }
 
         if (isMouse) {
-            const system = this.systemAt(e);
+            if (this.toggleLegendAt(e)) return;
+            const system = this.systemAt(e, e.pointerType);
             if (system) {
                 // Desktop keeps immediate click-to-select.
                 this.onSystemSelect(system);
@@ -105,7 +121,7 @@ export class InputHandler {
 
         if (isMouse && !pointer) {
             // Plain mouse hover when no button is held.
-            const system = this.systemAt(e);
+            const system = this.systemAt(e, e.pointerType);
             this.onSystemHover?.(system, e.clientX, e.clientY);
             return;
         }
@@ -126,7 +142,7 @@ export class InputHandler {
                 this.onSystemHover?.(null, e.clientX, e.clientY);
                 return;
             }
-            const system = this.systemAt(e);
+            const system = this.systemAt(e, e.pointerType);
             this.onSystemHover?.(system, e.clientX, e.clientY);
             return;
         }
@@ -188,9 +204,11 @@ export class InputHandler {
             };
             const gesture = classifyGesture([sample], { [pointer.id]: origin }, null, now);
             if (gesture.kind === 'tap') {
-                const system = this.systemAt(e);
-                if (system) this.onSystemSelect(system);
-                else this.onSystemHover?.(null, e.clientX, e.clientY);
+                if (!this.toggleLegendAt(e)) {
+                    const system = this.systemAt(e, e.pointerType);
+                    if (system) this.onSystemSelect(system);
+                    else this.onSystemHover?.(null, e.clientX, e.clientY);
+                }
             }
         }
 
