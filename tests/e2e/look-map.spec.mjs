@@ -201,6 +201,69 @@ test('map starts framed on the selected system and legend collapses on click', a
     expect(errors, `page/console errors: ${errors.join('; ')}`).toEqual([]);
 });
 
+test('legend hit box matches drawn rect; empty legend does not swallow star taps', async ({
+    page,
+}) => {
+    const { errors } = watchPage(page);
+    await startGame(page);
+
+    const result = await page.evaluate(() => {
+        const game = window.__astrolog;
+        const renderer = game.renderer;
+        const ctx = renderer.ctx;
+        const rects = [];
+        const original = ctx.fillRect.bind(ctx);
+        ctx.fillRect = (x, y, w, h) => {
+            rects.push({ left: x, top: y, right: x + w, bottom: y + h });
+            original(x, y, w, h);
+        };
+        try {
+            renderer.renderLegend(ctx);
+        } finally {
+            ctx.fillRect = original;
+        }
+        const box = renderer.legendHitBox();
+        const drawn = rects[rects.length - 1] ?? null;
+        return { box, drawn, rows: renderer.legendRows().length };
+    });
+    expect(result.rows).toBeGreaterThan(0);
+    expect(result.drawn).not.toBeNull();
+    for (const edge of ['left', 'top', 'right', 'bottom']) {
+        expect(result.box[edge], `legend ${edge} edge`).toBe(result.drawn[edge]);
+    }
+
+    // With no routes/rivals, no legend is drawn: a star under the old phantom
+    // box must still be found by the input handler's hit test.
+    const tapped = await page.evaluate(() => {
+        const { renderer, inputHandler, starSystemManager } = window.__astrolog;
+        const routeManager = renderer.routeManager;
+        const ai = renderer.aiCompetitorManager;
+        renderer.routeManager = { routes: [] };
+        renderer.aiCompetitorManager = { getAllAIPlayers: () => [] };
+        const noHit = renderer.isLegendHit(30, renderer.height - 30);
+        const system = starSystemManager.starSystems[0];
+        // Put the star inside the old phantom-box corner, then hit-test it.
+        const targetX = 30;
+        const targetY = renderer.height - 30;
+        renderer.camera.x = targetX - system.x;
+        renderer.camera.y = targetY - system.y;
+        renderer.camera.targetX = renderer.camera.x;
+        renderer.camera.targetY = renderer.camera.y;
+        // Fake pointer at the star's canvas-local position.
+        const rect = renderer.canvas.getBoundingClientRect();
+        const found = inputHandler.systemAt(
+            { clientX: rect.left + targetX, clientY: rect.top + targetY },
+            'mouse'
+        );
+        renderer.routeManager = routeManager;
+        renderer.aiCompetitorManager = ai;
+        return { noHit, found: found?.id ?? null, expected: system.id };
+    });
+    expect(tapped.noHit).toBe(false);
+    expect(tapped.found).toBe(tapped.expected);
+    expect(errors, `page/console errors: ${errors.join('; ')}`).toEqual([]);
+});
+
 test('map end state: charter result overlay over the styled map at 1280x720', async ({ page }) => {
     const { errors, dialogs } = watchPage(page);
     await startGame(page);

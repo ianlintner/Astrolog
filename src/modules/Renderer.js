@@ -93,42 +93,49 @@ export class Renderer {
         return this.legendExpanded;
     }
 
+    // Single source of truth for the legend's drawn rectangle. renderLegend()
+    // paints exactly this box and hit-testing uses exactly the same box, so a
+    // tap on the map can never toggle an invisible/collapsed legend (and vice
+    // versa). Returns null when nothing would be drawn.
+    legendGeometry(ctx = this.ctx, rows = this.legendRows()) {
+        if (rows.length === 0) return null;
+        const compact = this.logicalWidth <= 600 || this.touchMode;
+        const left = compact ? 8 : 10;
+        const bottom = this.logicalHeight - (compact ? 8 : 10);
+        if (!this.legendExpanded) {
+            const width = 108;
+            const height = 40;
+            return { left, top: bottom - height, right: left + width, bottom, compact };
+        }
+        ctx.font = 'bold 12px "Courier New", monospace';
+        const textWidth = Math.max(
+            ...rows.map((row) =>
+                Math.max(
+                    ctx.measureText(row.label).width,
+                    ctx.measureText(this.legendHeader(compact)).width - 28
+                )
+            )
+        );
+        const width = textWidth + 54;
+        const height = 24 + rows.length * 16 + 6;
+        return { left, top: bottom - height, right: left + width, bottom, compact };
+    }
+
+    legendHeader(compact) {
+        return compact ? '▾ CARGO LANES' : 'CARGO LANES';
+    }
+
     // Screen-space hit box of the legend pill/panel (CSS pixels).
     legendHitBox() {
-        if (this.logicalWidth <= 600 || this.touchMode) {
-            return {
-                left: 8,
-                top: this.logicalHeight - 48,
-                right: 116,
-                bottom: this.logicalHeight - 8,
-            };
-        }
-        if (!this.legendExpanded) {
-            return {
-                left: 8,
-                top: this.logicalHeight - 48,
-                right: 116,
-                bottom: this.logicalHeight - 8,
-            };
-        }
-        const ctx = this.ctx;
-        ctx.font = 'bold 12px "Courier New", monospace';
-        const rows = this.legendRows();
-        const textWidth = rows.length
-            ? Math.max(...rows.map((row) => ctx.measureText(row.label).width))
-            : 0;
-        const panelWidth = textWidth + 54;
-        const panelHeight = 30 + rows.length * 16;
-        return {
-            left: 8,
-            top: this.logicalHeight - panelHeight - 8,
-            right: 8 + panelWidth,
-            bottom: this.logicalHeight - 8,
-        };
+        const geometry = this.legendGeometry();
+        if (!geometry) return null;
+        const { left, top, right, bottom } = geometry;
+        return { left, top, right, bottom };
     }
 
     isLegendHit(x, y) {
         const box = this.legendHitBox();
+        if (!box) return false;
         return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
     }
 
@@ -542,7 +549,11 @@ export class Renderer {
         const height = this.logicalHeight;
         // Keep labels clear of the HUD buttons and the legend pill/panel.
         const legend = this.legendHitBox();
-        const insets = { margin: 4, top: 52, bottom: Math.max(0, height - legend.top) + 8 };
+        const insets = {
+            margin: 4,
+            top: 52,
+            bottom: legend ? Math.max(0, height - legend.top) + 8 : 8,
+        };
         const candidates = [];
 
         for (const system of this.starSystemManager.starSystems) {
@@ -617,16 +628,14 @@ export class Renderer {
     // pill collapses/expands it; desktop starts expanded.
     renderLegend(ctx) {
         const rows = this.legendRows();
-        if (rows.length === 0) return;
+        const geometry = this.legendGeometry(ctx, rows);
+        if (!geometry) return;
 
-        const left = this.logicalWidth <= 600 || this.touchMode ? 8 : 10;
-        const bottom = this.logicalHeight - (left === 8 ? 8 : 10);
+        const { left, top, right, bottom, compact } = geometry;
+        const width = right - left;
+        const height = bottom - top;
 
         if (!this.legendExpanded) {
-            const label = 'Lanes';
-            const width = 108;
-            const height = 40;
-            const top = bottom - height;
             ctx.fillStyle = 'rgba(4,10,14,0.86)';
             ctx.fillRect(left, top, width, height);
             ctx.strokeStyle = 'rgba(90,200,130,0.55)';
@@ -635,30 +644,20 @@ export class Renderer {
             ctx.fillStyle = '#d8f3df';
             ctx.font = 'bold 14px "Courier New", monospace';
             ctx.textAlign = 'left';
-            ctx.fillText(`▸ ${label}`, left + 10, top + 25);
+            ctx.fillText(`▸ Lanes`, left + 10, top + 25);
             return;
         }
 
-        ctx.font = 'bold 12px "Courier New", monospace';
-        ctx.textAlign = 'left';
-        const textWidth = Math.max(...rows.map((row) => ctx.measureText(row.label).width));
-        const panelWidth = textWidth + 54;
-        const panelHeight = 24 + rows.length * 16 + 6;
-        const top = bottom - panelHeight;
-
         ctx.fillStyle = 'rgba(4,10,14,0.82)';
-        ctx.fillRect(left, top, panelWidth, panelHeight);
+        ctx.fillRect(left, top, width, height);
         ctx.strokeStyle = 'rgba(90,200,130,0.4)';
         ctx.lineWidth = 1;
-        ctx.strokeRect(left + 0.5, top + 0.5, panelWidth - 1, panelHeight - 1);
+        ctx.strokeRect(left + 0.5, top + 0.5, width - 1, height - 1);
 
         ctx.fillStyle = '#d8f3df';
         ctx.font = 'bold 12px "Courier New", monospace';
-        ctx.fillText(
-            this.touchMode || this.logicalWidth <= 600 ? '▾ CARGO LANES' : 'CARGO LANES',
-            left + 10,
-            top + 16
-        );
+        ctx.textAlign = 'left';
+        ctx.fillText(this.legendHeader(compact), left + 10, top + 16);
         rows.forEach((row, index) => {
             const y = top + 34 + index * 16;
             ctx.strokeStyle = row.color;
