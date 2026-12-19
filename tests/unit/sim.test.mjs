@@ -13,6 +13,19 @@ import {
     simulate,
     summarize,
 } from '../../scripts/sim.mjs';
+import { netDailyIncome } from '../../src/modules/Economy.js';
+
+test('every seed 1..50 starts Day 1 with non-negative net daily income', () => {
+    for (let seed = 1; seed <= 50; seed++) {
+        const world = createWorld(seed);
+        const net = netDailyIncome(
+            world.routeManager.getActiveRoutes(),
+            world.vehicleManager.vehicles,
+            world.gameState.tradeRights.length
+        );
+        assert.ok(net >= 0, `seed ${seed} started at ${net} cr/day`);
+    }
+});
 
 test('median handles odd, even and empty lists', () => {
     assert.equal(median([3, 1, 2]), 2);

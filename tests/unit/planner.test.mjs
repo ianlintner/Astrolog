@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createWorld } from '../../scripts/sim.mjs';
-import { fuelCost, netPerTrip, tripDays } from '../../src/modules/Economy.js';
+import { fuelCost, netDailyIncome, netPerTrip, tripDays } from '../../src/modules/Economy.js';
 import { bestTradesFrom, previewRoute } from '../../src/modules/Planner.js';
 
 const SEED = 7;
@@ -277,4 +277,123 @@ test('bestTradesFrom on a 100-system world finishes in under 50 ms', () => {
     bestTradesFrom(world, 50, { limit: 3 });
     const elapsed = performance.now() - start;
     assert.ok(elapsed < 50, `took ${elapsed.toFixed(2)} ms`);
+});
+
+function settledWorld(seed = 7) {
+    const world = createWorld(seed);
+    for (let i = 0; i < 10; i++) world.marketPressure.refresh();
+    return world;
+}
+
+function dailyNet(world) {
+    return netDailyIncome(
+        world.routeManager.routes,
+        world.vehicleManager.vehicles,
+        world.gameState.tradeRights.length
+    );
+}
+
+function createFromPreview(world, preview, option) {
+    const vehicle = world.vehicleManager.getAvailableVehicles()[0];
+    world.gameState.addDepot(preview.from);
+    world.gameState.addDepot(preview.to);
+    return world.routeManager.createRoute(preview.from, preview.to, option.good, vehicle.id);
+}
+
+// Prospective preview must equal the realized change once the pressure counts
+// have settled: the true delta includes erosion on the player's other routes.
+test('previewRoute deltaNetPerDay matches realized net change on a fresh lane', () => {
+    const world = settledWorld();
+    const { starSystemManager, routeManager } = world;
+    const starter = routeManager.routes[0];
+    let pair = null;
+    for (const from of starSystemManager.starSystems) {
+        for (const to of starSystemManager.starSystems) {
+            if (from.id === to.id) continue;
+            const path = starSystemManager.findPath(from.id, to.id);
+            if (!path || path.length !== 2) continue;
+            if (
+                [starter.from, starter.to].includes(from.id) ||
+                [starter.from, starter.to].includes(to.id)
+            )
+                continue;
+            if (profitableGoods(from, to).length > 0) {
+                pair = { from, to };
+                break;
+            }
+        }
+        if (pair) break;
+    }
+    assert.ok(pair, 'a fresh one-hop lane should exist in seed 7');
+    const preview = previewRoute(world, pair.from.id, pair.to.id);
+    const option = preview.options[0];
+    assert.equal(option.saturation, 0);
+    const before = dailyNet(world);
+    assert.equal(createFromPreview(world, preview, option).success, true);
+    for (let i = 0; i < 10; i++) world.marketPressure.refresh();
+    assert.ok(
+        Math.abs(dailyNet(world) - before - option.deltaNetPerDay) <= 1,
+        `preview ${option.deltaNetPerDay} vs realized ${dailyNet(world) - before}`
+    );
+});
+
+test('previewRoute deltaNetPerDay accounts for saturation on a duplicate lane', () => {
+    const world = settledWorld();
+    const starter = world.routeManager.routes[0];
+    const preview = previewRoute(world, starter.from, starter.to);
+    const option = preview.options.find((o) => o.saturation > 0);
+    assert.ok(option, 'a second good on the starter lane should cannibalize it');
+    const before = dailyNet(world);
+    assert.equal(createFromPreview(world, preview, option).success, true);
+    for (let i = 0; i < 10; i++) world.marketPressure.refresh();
+    assert.ok(
+        Math.abs(dailyNet(world) - before - option.deltaNetPerDay) <= 1,
+        `preview ${option.deltaNetPerDay} vs realized ${dailyNet(world) - before}`
+    );
+    // The advertised net/day is the candidate's own post-saturation income.
+    const created = world.routeManager.routes.at(-1);
+    assert.ok(Math.abs(created.effectiveProfit - option.margin) <= 1);
+});
+
+test('warehouse bonus stays out of the delta: preview matches Daily Income (net) change', () => {
+    const world = settledWorld();
+    const starter = world.routeManager.routes[0];
+    // Warehouses boost delivered credits but not netDailyIncome (the HUD's
+    // Daily Income (net)), so the prospective delta must use the same basis.
+    world.gameState.addWarehouse(starter.from);
+    world.gameState.addWarehouse(starter.to);
+    const preview = previewRoute(world, starter.from, starter.to);
+    const fresh = preview.options.find((o) => o.saturation === 0);
+    const eroding = preview.options.find((o) => o.saturation > 0);
+    assert.ok(fresh && eroding, 'the starter pair should offer both kinds of option');
+
+    for (const option of [fresh, eroding]) {
+        const scenario = settledWorld();
+        const s = scenario.routeManager.routes[0];
+        scenario.gameState.addWarehouse(s.from);
+        scenario.gameState.addWarehouse(s.to);
+        const built = previewRoute(scenario, s.from, s.to);
+        const picked = built.options.find((o) => o.good === option.good);
+        const before = dailyNet(scenario);
+        assert.equal(createFromPreview(scenario, built, picked).success, true);
+        for (let i = 0; i < 10; i++) scenario.marketPressure.refresh();
+        assert.ok(
+            Math.abs(dailyNet(scenario) - before - picked.deltaNetPerDay) <= 1,
+            `${option.good}: warehouse-aware delta ${picked.deltaNetPerDay} vs realized ${
+                dailyNet(scenario) - before
+            }`
+        );
+    }
+});
+
+test("bestTradesFrom ranks by prospective delta, not today's margin", () => {
+    const world = settledWorld();
+    const trades = bestTradesFrom(world, world.routeManager.routes[0].from, { limit: 10 });
+    assert.ok(trades.length > 1);
+    for (let i = 1; i < trades.length; i++) {
+        assert.ok(
+            trades[i - 1].deltaNetPerDay >= trades[i].deltaNetPerDay,
+            'prospective deltas must be sorted descending'
+        );
+    }
 });

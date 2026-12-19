@@ -70,6 +70,28 @@ function makeRival(f, name = 'Rival') {
     return rival;
 }
 
+test("prospective counts price a new route without mutating today's pressure", () => {
+    const f = fixture();
+    const first = makePlayerRoute(f);
+    f.pressure.refresh();
+    const before = f.pressure.margin(first);
+    const candidate = { from: 0, to: 1, good: 'electronics', profit: 100 };
+    const current = f.pressure.factor(first);
+    const future = f.pressure.prospectiveFactor(first);
+    assert.ok(future < current);
+    assert.ok(f.pressure.prospectiveMargin(first) < before);
+    assert.equal(f.pressure.factor(first), current, 'prospection must not mutate counts');
+    const counts = f.pressure.prospectiveCounts(first);
+    assert.equal(counts.lanes.get('0>1:electronics'), 2);
+    assert.equal(counts.exportMarkets.get('export:0:electronics'), 2);
+    assert.equal(counts.importMarkets.get('import:1:electronics'), 2);
+    assert.equal(f.pressure.lanes.get('0>1:electronics'), 1);
+    assert.equal(
+        f.pressure.marginWithCounts(candidate, counts),
+        f.pressure.prospectiveMargin(candidate)
+    );
+});
+
 test("a second player route on the same lane lowers both routes' margins", () => {
     const f = fixture();
     const first = makePlayerRoute(f);

@@ -6,6 +6,13 @@ import { bestTradesFrom } from './Planner.js';
 const fmt = (value) =>
     Math.floor(value)
         .toString()
+        .replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0');
+
+// Legacy view-model fixtures predate the prospective fields; keep their exact
+// text so callers that only supply netPerDay still render the classic label.
+const fmtLegacy = (value) =>
+    Math.floor(value)
+        .toString()
         .replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 
 const escapeHtml = (text) =>
@@ -21,6 +28,8 @@ export function bestTradeRow(trade) {
         toName: trade.toName,
         goodName: trade.goodName,
         netPerDay: trade.netPerDay,
+        ...(trade.deltaNetPerDay === undefined ? {} : { deltaNetPerDay: trade.deltaNetPerDay }),
+        ...(trade.saturation === undefined ? {} : { saturation: trade.saturation }),
         hops: trade.hops,
         ok: trade.ok,
         reason: trade.reason,
@@ -33,18 +42,38 @@ export function bestTradesHtml(rows) {
     }
     const body = rows
         .map((row) => {
-            const summary = `&rarr; <strong>${escapeHtml(row.toName)}</strong> · ${escapeHtml(
-                row.goodName
-            )} · <span class="${
-                row.netPerDay >= 0 ? 'profit' : 'loss'
-            }">${fmt(row.netPerDay)} cr/day</span> · ${row.hops} hop${row.hops === 1 ? '' : 's'}`;
+            const legacy = row.deltaNetPerDay === undefined;
+            const money = legacy ? fmtLegacy : fmt;
+            const summary = legacy
+                ? `&rarr; <strong>${escapeHtml(row.toName)}</strong> · ${escapeHtml(
+                      row.goodName
+                  )} · <span class="${
+                      row.netPerDay >= 0 ? 'profit' : 'loss'
+                  }">${money(row.netPerDay)} cr/day</span> · ${row.hops} hop${
+                      row.hops === 1 ? '' : 's'
+                  }`
+                : `&rarr; <strong>${escapeHtml(row.toName)}</strong> · ${escapeHtml(
+                      row.goodName
+                  )} · <span class="${
+                      row.deltaNetPerDay >= 0 ? 'profit' : 'loss'
+                  }" title="Prospective daily net change if this route is created">${money(
+                      row.deltaNetPerDay
+                  )}Δ</span> · <span class="best-trade-net-after" title="This route's net per day after saturation">${money(
+                      row.netPerDay
+                  )} net</span> · ${row.hops} hop${row.hops === 1 ? '' : 's'}`;
+            const saturation =
+                row.saturation > 0
+                    ? ` <span class="best-trade-saturation" title="Adding this route saturates your existing routes, eroding their income">⚠ sat -${fmt(
+                          row.saturation
+                      )} cr/day</span>`
+                    : '';
             const reason = row.ok
                 ? ''
                 : ` <span class="best-trade-reason">${escapeHtml(row.reason ?? 'Unavailable')}</span>`;
             const button = `<button type="button" data-plan-to="${row.toId}" ${
                 row.ok ? '' : 'disabled'
             }>Plan</button>`;
-            return `<div class="best-trade-row${row.ok ? '' : ' blocked'}">${summary}${reason}${button}</div>`;
+            return `<div class="best-trade-row${row.ok ? '' : ' blocked'}">${summary}${saturation}${reason}${button}</div>`;
         })
         .join('');
     return `<h3>Best trades from here</h3>${body}`;

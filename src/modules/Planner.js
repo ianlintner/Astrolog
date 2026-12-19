@@ -33,28 +33,54 @@ export function routeNetPerDay(route, vehicle, warehouseBonus = 0) {
     );
 }
 
+// Unrounded per-route income on the same basis as netDailyIncome (no warehouse
+// bonus): the headline Daily Income (net) and the prospective delta must use
+// the same accounting, and netDailyIncome is the authoritative net figure.
+function perRouteNet(route, vehicle, margin) {
+    return (
+        (margin * vehicle.capacity - fuelCost(route.path)) * tripProgress(route.path, vehicle.speed)
+    );
+}
+
+// Saturation the candidate would cause on the player's existing routes: the
+// same prospective counts are used for the candidate's margin and theirs.
+function saturationOnExisting(ctx, candidate, counts, activeRoutes) {
+    const pressure = ctx.marketPressure;
+    if (!pressure) return 0;
+    let erosion = 0;
+    for (const route of activeRoutes) {
+        const oldMargin = route.effectiveProfit ?? route.profit ?? 0;
+        const newMargin = pressure.marginWithCounts(route, counts);
+        if (newMargin >= oldMargin) continue;
+        const assigned = ctx.vehicleManager?.getVehicle?.(route.vehicleId);
+        if (!assigned) continue;
+        erosion +=
+            perRouteNet(route, assigned, oldMargin) - perRouteNet(route, assigned, newMargin);
+    }
+    return erosion;
+}
+
 // Goods `from` exports that `to` imports for more than they cost, as ranked options.
 function buildOptions(ctx, from, to, path, vehicle) {
     const warehouseBonus =
         ((ctx.gameState?.getWarehouseCount?.(from.id) ?? 0) +
             (ctx.gameState?.getWarehouseCount?.(to.id) ?? 0)) *
         0.1;
+    const activeRoutes = activePlayerRoutes(ctx);
     const options = [];
     for (const exp of from.exports) {
         const imp = to.imports.find((i) => i.id === exp.id);
         if (!imp || imp.price <= exp.price) continue;
         const profit = imp.price - exp.price;
-        const margin =
-            ctx.marketPressure?.margin({ from: from.id, to: to.id, good: exp.id, profit }) ??
-            profit;
-        const route = {
-            from: from.id,
-            to: to.id,
-            good: exp.id,
-            profit,
-            effectiveProfit: margin,
-            path,
-        };
+        const candidate = { from: from.id, to: to.id, good: exp.id, profit, path };
+        const pressure = ctx.marketPressure;
+        const counts = pressure?.prospectiveCounts?.(candidate) ?? null;
+        const margin = counts
+            ? pressure.marginWithCounts(candidate, counts)
+            : (pressure?.margin?.(candidate) ?? profit);
+        const route = { ...candidate, effectiveProfit: margin };
+        const net = perRouteNet(route, vehicle, margin);
+        const erosion = counts ? saturationOnExisting(ctx, candidate, counts, activeRoutes) : 0;
         options.push({
             good: exp.id,
             goodName: exp.name,
@@ -63,11 +89,16 @@ function buildOptions(ctx, from, to, path, vehicle) {
             margin,
             netPerTrip: netPerTrip(route, vehicle, warehouseBonus),
             netPerDay: routeNetPerDay(route, vehicle, warehouseBonus),
+            deltaNetPerDay: Math.round(net - erosion),
+            saturation: erosion > 0 ? Math.round(erosion) : 0,
         });
     }
-    // Ties fall back to good id so the order is deterministic.
+    // Rank by the true change in daily net, with deterministic tie-breakers.
     options.sort(
-        (a, b) => b.netPerDay - a.netPerDay || String(a.good).localeCompare(String(b.good))
+        (a, b) =>
+            b.deltaNetPerDay - a.deltaNetPerDay ||
+            b.netPerDay - a.netPerDay ||
+            String(a.good).localeCompare(String(b.good))
     );
     return options;
 }
@@ -204,6 +235,8 @@ export function bestTradesFrom(ctx, systemId, { limit = 3, vehicle } = {}) {
         const { options, ...summary } = preview;
         trades.push({ ...summary, ...options[0] });
     }
-    trades.sort((a, b) => b.netPerDay - a.netPerDay || a.to - b.to);
+    trades.sort(
+        (a, b) => b.deltaNetPerDay - a.deltaNetPerDay || b.netPerDay - a.netPerDay || a.to - b.to
+    );
     return trades.slice(0, Math.max(0, limit));
 }
