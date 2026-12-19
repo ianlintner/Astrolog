@@ -33,12 +33,12 @@ export function routeNetPerDay(route, vehicle, warehouseBonus = 0) {
     );
 }
 
-// Unrounded per-route income, so summing deltas cannot lose credits to repeated
-// flooring (netDailyIncome floors once over all routes).
-function perRouteNet(route, vehicle, margin, warehouseBonus = 0) {
+// Unrounded per-route income on the same basis as netDailyIncome (no warehouse
+// bonus): the headline Daily Income (net) and the prospective delta must use
+// the same accounting, and netDailyIncome is the authoritative net figure.
+function perRouteNet(route, vehicle, margin) {
     return (
-        (margin * vehicle.capacity * (1 + warehouseBonus) - fuelCost(route.path)) *
-        tripProgress(route.path, vehicle.speed)
+        (margin * vehicle.capacity - fuelCost(route.path)) * tripProgress(route.path, vehicle.speed)
     );
 }
 
@@ -54,13 +54,8 @@ function saturationOnExisting(ctx, candidate, counts, activeRoutes) {
         if (newMargin >= oldMargin) continue;
         const assigned = ctx.vehicleManager?.getVehicle?.(route.vehicleId);
         if (!assigned) continue;
-        const bonus =
-            ((ctx.gameState?.getWarehouseCount?.(route.from) ?? 0) +
-                (ctx.gameState?.getWarehouseCount?.(route.to) ?? 0)) *
-            0.1;
         erosion +=
-            perRouteNet(route, assigned, oldMargin, bonus) -
-            perRouteNet(route, assigned, newMargin, bonus);
+            perRouteNet(route, assigned, oldMargin) - perRouteNet(route, assigned, newMargin);
     }
     return erosion;
 }
@@ -84,7 +79,7 @@ function buildOptions(ctx, from, to, path, vehicle) {
             ? pressure.marginWithCounts(candidate, counts)
             : (pressure?.margin?.(candidate) ?? profit);
         const route = { ...candidate, effectiveProfit: margin };
-        const net = perRouteNet(route, vehicle, margin, warehouseBonus);
+        const net = perRouteNet(route, vehicle, margin);
         const erosion = counts ? saturationOnExisting(ctx, candidate, counts, activeRoutes) : 0;
         options.push({
             good: exp.id,

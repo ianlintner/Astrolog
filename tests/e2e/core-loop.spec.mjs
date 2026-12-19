@@ -120,6 +120,22 @@ test('core loop: seed, build a route, advance time, save and reset', async ({ pa
     await expect(preview).toContainText('days/trip');
     const netPerDay = await preview.locator('.plan-net-day').first().textContent();
     expect(parseInt(netPerDay.replace(/\s/g, ''), 10)).toBeGreaterThan(0);
+    // The prospective headline must use the same basis as the HUD's Daily
+    // Income (net): current net plus the displayed delta, with no hidden
+    // warehouse bonus mixed in.
+    const headline = await page.evaluate(() => ({
+        hudNet: parseInt(
+            document.getElementById('daily-income').textContent.replace(/[^\d-]/g, ''),
+            10
+        ),
+        delta: parseInt(
+            document.querySelector('.plan-delta-day').textContent.replace(/[^\d-]/g, ''),
+            10
+        ),
+        note: document.getElementById('plan-prospective').textContent,
+    }));
+    const expectedNet = headline.hudNet + headline.delta;
+    expect(headline.note).toContain(expectedNet.toLocaleString('en-US').replace(/,/g, '\u00a0'));
     expect(await page.evaluate(() => window.__astrolog.renderer.plan?.path.length)).toBeGreaterThan(
         1
     );

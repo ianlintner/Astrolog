@@ -209,7 +209,7 @@ export class RoutePlannerPanel {
             .join('');
         const table = options.length
             ? `<table class="plan-options">
-                <tr><th></th><th>Good</th><th>Margin</th><th>Net/trip</th><th>Net/day (after)</th><th>Δ net/day</th></tr>${rows}</table>`
+                <tr><th></th><th>Good</th><th>Margin</th><th>Net/trip</th><th>Net/day (delivery)</th><th title="Change to Daily Income (net) after saturation">Δ net/day</th></tr>${rows}</table>`
             : '';
         const freighter = idle.length
             ? `<label>Freighter <select id="plan-vehicle">${idle
@@ -229,6 +229,8 @@ export class RoutePlannerPanel {
             : '';
 
         const selected = options.find((o) => o.good === this.goodId) ?? options[0] ?? null;
+        // Planner.deltaNetPerDay is on the netDailyIncome basis (no warehouse
+        // bonus), so adding it to the HUD's Daily Income (net) is consistent.
         const currentNet = netDailyIncome(
             this.ctx.routeManager?.routes ?? [],
             this.ctx.vehicleManager?.vehicles ?? [],

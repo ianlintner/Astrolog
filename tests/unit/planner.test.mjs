@@ -355,6 +355,37 @@ test('previewRoute deltaNetPerDay accounts for saturation on a duplicate lane', 
     assert.ok(Math.abs(created.effectiveProfit - option.margin) <= 1);
 });
 
+test('warehouse bonus stays out of the delta: preview matches Daily Income (net) change', () => {
+    const world = settledWorld();
+    const starter = world.routeManager.routes[0];
+    // Warehouses boost delivered credits but not netDailyIncome (the HUD's
+    // Daily Income (net)), so the prospective delta must use the same basis.
+    world.gameState.addWarehouse(starter.from);
+    world.gameState.addWarehouse(starter.to);
+    const preview = previewRoute(world, starter.from, starter.to);
+    const fresh = preview.options.find((o) => o.saturation === 0);
+    const eroding = preview.options.find((o) => o.saturation > 0);
+    assert.ok(fresh && eroding, 'the starter pair should offer both kinds of option');
+
+    for (const option of [fresh, eroding]) {
+        const scenario = settledWorld();
+        const s = scenario.routeManager.routes[0];
+        scenario.gameState.addWarehouse(s.from);
+        scenario.gameState.addWarehouse(s.to);
+        const built = previewRoute(scenario, s.from, s.to);
+        const picked = built.options.find((o) => o.good === option.good);
+        const before = dailyNet(scenario);
+        assert.equal(createFromPreview(scenario, built, picked).success, true);
+        for (let i = 0; i < 10; i++) scenario.marketPressure.refresh();
+        assert.ok(
+            Math.abs(dailyNet(scenario) - before - picked.deltaNetPerDay) <= 1,
+            `${option.good}: warehouse-aware delta ${picked.deltaNetPerDay} vs realized ${
+                dailyNet(scenario) - before
+            }`
+        );
+    }
+});
+
 test("bestTradesFrom ranks by prospective delta, not today's margin", () => {
     const world = settledWorld();
     const trades = bestTradesFrom(world, world.routeManager.routes[0].from, { limit: 10 });
