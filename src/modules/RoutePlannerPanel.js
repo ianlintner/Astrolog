@@ -1,12 +1,13 @@
 // RoutePlannerPanel.js - map route planner UI: pick A, pick B, preview, create.
 // State machine: idle -> origin(A) -> preview(A,B). All economics come from Planner.js.
 import { previewRoute } from './Planner.js';
+import { netDailyIncome } from './Economy.js';
 import { toast } from './Notify.js';
 
 const fmt = (value) =>
     Math.floor(value)
         .toString()
-        .replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+        .replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0');
 
 const escapeHtml = (text) =>
     String(text).replace(
@@ -202,12 +203,13 @@ export class RoutePlannerPanel {
                     <td>${fmt(o.margin)}cr/unit</td>
                     <td>${fmt(o.netPerTrip)}cr</td>
                     <td class="plan-net-day">${fmt(o.netPerDay)}cr</td>
+                    <td class="plan-delta-day">${fmt(o.deltaNetPerDay)}cr</td>
                 </tr>`
             )
             .join('');
         const table = options.length
             ? `<table class="plan-options">
-                <tr><th></th><th>Good</th><th>Margin</th><th>Net/trip</th><th>Net/day</th></tr>${rows}</table>`
+                <tr><th></th><th>Good</th><th>Margin</th><th>Net/trip</th><th>Net/day (after)</th><th>Δ net/day</th></tr>${rows}</table>`
             : '';
         const freighter = idle.length
             ? `<label>Freighter <select id="plan-vehicle">${idle
@@ -226,11 +228,33 @@ export class RoutePlannerPanel {
               )}cr/trip</p>`
             : '';
 
+        const selected = options.find((o) => o.good === this.goodId) ?? options[0] ?? null;
+        const currentNet = netDailyIncome(
+            this.ctx.routeManager?.routes ?? [],
+            this.ctx.vehicleManager?.vehicles ?? [],
+            this.ctx.gameState?.tradeRights?.length ?? 0
+        );
+        const note = selected
+            ? `<p class="plan-prospective" id="plan-prospective">Prospective net after creating: ${fmt(
+                  currentNet + selected.deltaNetPerDay
+              )}cr/day (${selected.deltaNetPerDay >= 0 ? '+' : ''}${fmt(
+                  selected.deltaNetPerDay
+              )}cr/day change)${
+                  selected.saturation > 0
+                      ? `<br><span class="plan-saturation" id="plan-saturation">Saturates existing lane (${fmt(
+                            selected.saturation
+                        )}cr/day lost on current routes); total net: ${fmt(
+                            currentNet + selected.deltaNetPerDay
+                        )}cr/day</span>`
+                      : ''
+              }</p>`
+            : '';
+
         const html = `<h3>Plan route</h3>
             <p><strong>${escapeHtml(preview.fromName ?? '?')}</strong> → <strong>${escapeHtml(
                 preview.toName ?? '?'
             )}</strong></p>
-            ${route}${table}${freighter}${reason}
+            ${route}${table}${freighter}${note}${reason}
             <div>
                 <button type="button" id="btn-plan-create" ${preview.ok ? '' : 'disabled'}>Create</button>
                 <button type="button" id="btn-plan-swap">Swap</button>

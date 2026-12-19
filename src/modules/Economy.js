@@ -92,8 +92,22 @@ function smoothMap(map, targets) {
     }
 }
 
-function increment(map, key) {
-    map.set(key, (map.get(key) ?? 0) + 1);
+function increment(map, key, amount = 1) {
+    map.set(key, (map.get(key) ?? 0) + amount);
+}
+
+// Factor for one route given a set of pressure counts (current or prospective).
+function factorWithCounts(route, lanes, exportMarkets, importMarkets) {
+    const lane = lanes.get(laneKey(route.from, route.to, route.good)) ?? 0;
+    const exporting = exportMarkets.get(exportMarketKey(route.from, route.good)) ?? 0;
+    const importing = importMarkets.get(importMarketKey(route.to, route.good)) ?? 0;
+    const loss = (pressure, perRoute) =>
+        Math.min(Math.max(0, pressure - 1) * perRoute, BALANCE.saturationMax);
+    const combined =
+        (1 - loss(lane, BALANCE.saturationPerLaneRoute)) *
+        (1 - loss(exporting, BALANCE.saturationPerMarketRoute)) *
+        (1 - loss(importing, BALANCE.saturationPerMarketRoute));
+    return Math.max(1 - BALANCE.saturationMax, combined);
 }
 
 /**
@@ -139,20 +153,55 @@ export class MarketPressure {
     // Fraction of base margin left after lane + export-market + import-market
     // pressure. One route on a lane is the unpressured baseline.
     factor(route) {
-        const lane = this.lanes.get(laneKey(route.from, route.to, route.good)) ?? 0;
-        const exporting = this.exportMarkets.get(exportMarketKey(route.from, route.good)) ?? 0;
-        const importing = this.importMarkets.get(importMarketKey(route.to, route.good)) ?? 0;
-        const loss = (pressure, perRoute) =>
-            Math.min(Math.max(0, pressure - 1) * perRoute, BALANCE.saturationMax);
-        const combined =
-            (1 - loss(lane, BALANCE.saturationPerLaneRoute)) *
-            (1 - loss(exporting, BALANCE.saturationPerMarketRoute)) *
-            (1 - loss(importing, BALANCE.saturationPerMarketRoute));
-        return Math.max(1 - BALANCE.saturationMax, combined);
+        return factorWithCounts(route, this.lanes, this.exportMarkets, this.importMarkets);
     }
 
     margin(route) {
         return Math.max(1, Math.floor((route?.profit ?? 0) * this.factor(route)));
+    }
+
+    // Read-only snapshot of today's counts with `extraRoutes` more trips on the
+    // candidate's lane and both of its markets. Used to price a route *before*
+    // creating it, and to measure the saturation it would cause on other routes.
+    prospectiveCounts(route, extraRoutes = 1) {
+        const counts = {
+            lanes: new Map(this.lanes),
+            exportMarkets: new Map(this.exportMarkets),
+            importMarkets: new Map(this.importMarkets),
+        };
+        const extra = Math.max(0, extraRoutes);
+        if (!extra || !route) return counts;
+        increment(counts.lanes, laneKey(route.from, route.to, route.good), extra);
+        increment(counts.exportMarkets, exportMarketKey(route.from, route.good), extra);
+        increment(counts.importMarkets, importMarketKey(route.to, route.good), extra);
+        return counts;
+    }
+
+    prospectiveFactor(route, extraRoutes = 1) {
+        const counts = this.prospectiveCounts(route, extraRoutes);
+        return factorWithCounts(route, counts.lanes, counts.exportMarkets, counts.importMarkets);
+    }
+
+    prospectiveMargin(route, extraRoutes = 1) {
+        return Math.max(
+            1,
+            Math.floor((route?.profit ?? 0) * this.prospectiveFactor(route, extraRoutes))
+        );
+    }
+
+    marginWithCounts(route, counts) {
+        return Math.max(
+            1,
+            Math.floor(
+                (route?.profit ?? 0) *
+                    factorWithCounts(
+                        route,
+                        counts.lanes,
+                        counts.exportMarkets,
+                        counts.importMarkets
+                    )
+            )
+        );
     }
 
     // Cache the current margin on every route so earnings and the UI share it.

@@ -2,13 +2,38 @@
 // browser game (src/game.js) and the headless balance simulation (scripts/sim.mjs)
 // so the two can never drift apart.
 import { BALANCE } from './balance.js';
-import { dailyUpkeep } from './Economy.js';
+import { dailyUpkeep, netPerTrip, tripDays } from './Economy.js';
 
-// Find a starter route between two hyperlane-connected systems.
+// The default starter freighter, used only to compare candidate routes. No RNG.
+const STARTER = Object.freeze({
+    capacity: BALANCE.vehicleTiers[BALANCE.defaultVehicleTier].capacity,
+    speed: BALANCE.vehicleTiers[BALANCE.defaultVehicleTier].speed,
+});
+
+// Return the net credits/day of a direct hyperlane route before upkeep, which
+// is a constant across all candidates (two starter freighters).
+function startRouteNet(profit) {
+    const path = [0, 1];
+    return Math.floor(netPerTrip({ profit, path }, STARTER) * (STARTER.speed / tripDays(path)));
+}
+
+// Highest starter margin that still fits the balance bands: a free idle player
+// must not coast to the charter target, so the starter route is capped above
+// upkeep. Measured over 20 seeds (see evidence/seed-tables.md): without the cap
+// idle wins 3/20 and greedy 19/20; with it idle 0/20 and greedy 16/20.
+const START_NET_HEADROOM = 4500;
+
+// Find the best starter route between two hyperlane-connected systems. Purely
+// deterministic over the generated graph: no RNG calls, so the seed contract of
+// startNewWorld() is untouched. Pick the highest-net pair that covers the two
+// freighters' upkeep without exceeding the calibrated headroom; if no pair can
+// cover upkeep, take the most profitable pair available.
 function findStartRoute(starSystemManager) {
     const systems = starSystemManager.starSystems;
+    const upkeep = dailyUpkeep(2);
+    let best = null;
+    let fallback = null;
 
-    // Prefer a profitable route between nearby, hyperlane-connected systems.
     for (const sys1 of systems) {
         const connectedIds = starSystemManager.hyperLanes
             .filter((lane) => lane.from === sys1.id || lane.to === sys1.id)
@@ -21,14 +46,26 @@ function findStartRoute(starSystemManager) {
 
             for (const exp of sys1.exports) {
                 const imp = sys2.imports.find((i) => i.id === exp.id);
-                if (imp && imp.price - exp.price > 0) {
-                    return { from: sys1, to: sys2, good: exp.id, profit: imp.price - exp.price };
+                if (!imp || imp.price - exp.price <= 0) continue;
+                const profit = imp.price - exp.price;
+                const candidate = { from: sys1, to: sys2, good: exp.id, profit };
+                const net = startRouteNet(profit);
+                if (!fallback || net > fallback.net) fallback = { ...candidate, net };
+                if (net >= upkeep && net <= upkeep + START_NET_HEADROOM) {
+                    if (!best || net > best.net || (net === best.net && profit > best.profit)) {
+                        best = { ...candidate, net };
+                    }
                 }
             }
         }
     }
 
-    // Fallback: any valid export/import match.
+    return best ?? fallback ?? findFallbackRoute(systems);
+}
+
+function findFallbackRoute(systems) {
+    // Last resort only: no profitable hyperlane pair exists, so keep the old
+    // behaviour of any valid export/import match (still no RNG).
     if (systems.length >= 2) {
         for (let i = 0; i < systems.length; i++) {
             const sys1 = systems[i];
