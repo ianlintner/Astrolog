@@ -72,12 +72,14 @@ export class Renderer {
     }
 
     setViewport(width, height, dpr = 1) {
-        const wasPhone = this.logicalWidth <= 600;
+        // The compact pill layout follows either the CSS breakpoint or touch
+        // capability; reset the default when that layout actually changes.
+        const wasCompact = this.logicalWidth <= 600 || this.touchMode;
         this.logicalWidth = width;
         this.logicalHeight = height;
         this.dpr = dpr;
-        // Crossing the touch/desktop boundary resets to that layout's default.
-        if (wasPhone !== width <= 600) this.legendExpanded = width > 600;
+        const isCompact = width <= 600 || this.touchMode;
+        if (wasCompact !== isCompact) this.legendExpanded = !isCompact;
     }
 
     get width() {
@@ -558,8 +560,11 @@ export class Renderer {
 
         for (const system of this.starSystemManager.starSystems) {
             const point = this.worldToScreen(system.x, system.y);
-            if (point.x < -80 || point.x > width + 80) continue;
-            if (point.y < -30 || point.y > height + 30) continue;
+            // Drop stars whose anchor is off-screen: clamping their label would
+            // pile unrelated names along the viewport edge. Stars just inside
+            // the edge keep their label, clamped by clampLabelBox below.
+            if (point.x < -4 || point.x > width + 4) continue;
+            if (point.y < -4 || point.y > height + 4) continue;
 
             const owned =
                 this.gameState.getDepotCount(system.id) > 0 ||
@@ -701,26 +706,33 @@ export class Renderer {
         }
     }
 
-    renderInstructions(ctx) {
-        // Keep both full phrases in source; on a phone the short pill is used
-        // so the hint never runs under the mute/help buttons at 390 px.
+    // Shared with the E2E layout test so it asserts the actually drawn rect
+    // rather than recomputing a hard-coded string.
+    instructionHintBox(ctx = this.ctx) {
+        ctx.font = '12px "Courier New", monospace';
         const hint = this.touchMode
             ? 'Pan · Pinch · Tap star'
             : 'Drag to pan | Scroll to zoom | Click systems to select';
         const touchHint = 'Drag to pan | Pinch to zoom | Tap a system';
-        ctx.font = '12px "Courier New", monospace';
         const usedHint =
             this.touchMode && ctx.measureText(touchHint).width + 20 > this.logicalWidth - 160
                 ? hint
                 : this.touchMode
                   ? touchHint
                   : hint;
-        const width = ctx.measureText(usedHint).width + 16;
+        const width = Math.min(ctx.measureText(usedHint).width + 16, this.logicalWidth - 160);
+        return { left: 6, top: 6, right: 6 + width, bottom: 30, text: usedHint };
+    }
+
+    renderInstructions(ctx) {
+        // Keep both full phrases in source; on a phone the short pill is used
+        // so the hint never runs under the mute/help buttons at 390 px.
+        const box = this.instructionHintBox(ctx);
         ctx.fillStyle = 'rgba(3,8,12,0.62)';
-        ctx.fillRect(6, 6, Math.min(width, this.logicalWidth - 160), 24);
+        ctx.fillRect(box.left, box.top, box.right - box.left, box.bottom - box.top);
         ctx.fillStyle = '#9fe6b0';
         ctx.textAlign = 'left';
-        ctx.fillText(usedHint, 10, 22);
+        ctx.fillText(box.text, 10, 22);
     }
 
     // Nearest star within a screen-space-equivalent radius (CSS px / zoom).

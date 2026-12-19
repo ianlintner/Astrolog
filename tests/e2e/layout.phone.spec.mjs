@@ -123,18 +123,17 @@ test('phone layout: drawer handle and hints stay inside the viewport', async ({ 
         const canvas = document.getElementById('gameCanvas');
         const canvasRect = canvas.getBoundingClientRect();
         const ctx = canvas.getContext('2d');
-        ctx.font = '12px "Courier New", monospace';
         const renderer = window.__astrolog.renderer;
-        const text = renderer.touchMode
-            ? 'Drag to pan | Pinch to zoom | Tap a system'
-            : 'Drag to pan | Scroll to zoom | Click systems to select';
+        const hintBox = renderer.instructionHintBox(ctx);
         return {
             handle: box('#drawer-handle'),
             toggle: box('#drawer-toggle'),
             help: box('#help-button'),
             hint: {
-                left: canvasRect.left + 10,
-                right: canvasRect.left + 10 + ctx.measureText(text).width,
+                left: canvasRect.left + hintBox.left,
+                right: canvasRect.left + hintBox.right,
+                text: hintBox.text,
+                maxRight: canvasRect.left + renderer.width - 160,
             },
         };
     });
@@ -144,14 +143,14 @@ test('phone layout: drawer handle and hints stay inside the viewport', async ({ 
         expect(box.top, `${name} top ${box.top}`).toBeGreaterThanOrEqual(-0.5);
         expect(box.bottom, `${name} bottom ${box.bottom}`).toBeLessThanOrEqual(844.5);
     }
-    const instructions = await page.evaluate(() =>
-        window.__astrolog.renderer.renderInstructions.toString()
+    expect(boxes.hint.right, `hint right ${boxes.hint.right}`).toBeLessThanOrEqual(
+        boxes.hint.maxRight
     );
-    const touchHint = instructions.toLowerCase();
-    expect(touchHint).toContain('pinch to zoom');
-    expect(touchHint).toContain('tap a system');
-    expect(instructions).toContain('this.touchMode');
     expect(boxes.hint.right, `hint right ${boxes.hint.right}`).toBeLessThan(boxes.help.left);
+    // The phone hint is the short form; its actual drawn text must not be the
+    // long desktop phrase that would collide with the fixed buttons.
+    expect(boxes.hint.text).toMatch(/pan|pinch|tap/i);
+    expect(boxes.hint.text.split('|').length).toBeLessThanOrEqual(2);
 });
 
 test('phone layout: full-width canvas, contained overlays and bottom drawer', async ({ page }) => {
@@ -317,15 +316,34 @@ test('AS-POLISH:2 phone: 55dvh drawer, 44px controls, framed start and tap-legen
     await page.touchscreen.tap(midX, midY);
     expect(await page.evaluate(() => window.__astrolog.renderer.legendExpanded)).toBe(false);
 
-    // HUD hint must stay left of the mute/help button cluster.
+    // HUD hint must stay left of the mute/help button cluster. Read the
+    // renderer's own box and verify it against the rect actually painted.
     const hint = await page.evaluate(() => {
         const canvas = document.getElementById('gameCanvas');
         const ctx = canvas.getContext('2d');
         const renderer = window.__astrolog.renderer;
-        ctx.font = '12px "Courier New", monospace';
-        const width = ctx.measureText('Pan · Pinch · Tap star').width + 16;
-        return { right: 6 + Math.min(width, renderer.width - 160) };
+        const rects = [];
+        const original = ctx.fillRect.bind(ctx);
+        ctx.fillRect = (x, y, w, h) => {
+            rects.push({ left: x, top: y, right: x + w, bottom: y + h });
+            original(x, y, w, h);
+        };
+        let box;
+        try {
+            box = renderer.instructionHintBox(ctx);
+            renderer.renderInstructions(ctx);
+        } finally {
+            ctx.fillRect = original;
+        }
+        const drawn = rects.find((r) => r.top === 6 && r.left === 6);
+        return {
+            right: box.right,
+            drawnRight: drawn?.right ?? null,
+            text: box.text,
+            width: renderer.width,
+        };
     });
+    expect(hint.drawnRight).toBe(hint.right);
     const help = await page.locator('#help-button').boundingBox();
     const mute = await page.locator('#btn-mute').boundingBox();
     expect(hint.right).toBeLessThan(Math.min(help.x, mute.x));
