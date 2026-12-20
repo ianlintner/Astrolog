@@ -6,7 +6,7 @@ import { getCharter } from './balance.js';
 export function formatCredits(value) {
     return Math.floor(value)
         .toString()
-        .replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+        .replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0');
 }
 
 // Short requirement line for the welcome modal / charter HUD. Routes must be

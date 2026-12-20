@@ -26,6 +26,9 @@
     --font-lg: 16px;
     --font-xl: 20px;
     --font-display: 22px;
+    --font-title: 36px;
+    --color-ink: #d5e6ea;
+    --color-ink-soft: #a8d9b8;
 
     /* Spacing scale */
     --space-1: 4px;
@@ -326,13 +329,14 @@ select option {
 }
 
 .modal-content {
-    background: #111;
+    background: #0a1014;
     border: 2px solid var(--color-green);
     padding: var(--space-5);
-    max-width: 600px;
-    max-height: 80vh;
+    max-width: 640px;
+    max-height: 90vh;
     overflow-y: auto;
     font-size: var(--font-base);
+    box-shadow: 0 0 24px rgba(0, 255, 255, 0.16);
 }
 
 .modal-content h2 {
@@ -344,6 +348,80 @@ select option {
 .modal-content p {
     margin: var(--space-2) 0;
     line-height: 22px;
+}
+
+/* AS-POLISH:3 - title lockup and concise charter brief. Saturated colour is
+   reserved for headings, borders and active controls; body copy stays legible. */
+#welcome-modal .modal-content {
+    color: var(--color-ink);
+}
+
+#welcome-modal .modal-content p {
+    line-height: 21px;
+}
+
+.title-lockup {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    padding-bottom: var(--space-3);
+    border-bottom: 1px solid #1b4d4d;
+}
+
+.title-emblem {
+    width: 48px;
+    height: 48px;
+    flex: 0 0 48px;
+    color: var(--color-cyan);
+    filter: drop-shadow(0 0 4px rgba(0, 255, 255, 0.5));
+}
+
+#welcome-modal h2 {
+    font-size: var(--font-title);
+    line-height: 40px;
+    letter-spacing: 0.14em;
+    margin: 0;
+    text-shadow: 0 0 14px rgba(0, 255, 255, 0.55);
+}
+
+#welcome-modal .modal-subtitle {
+    color: var(--color-ink-soft);
+    font-size: var(--font-sm);
+    letter-spacing: 0.18em;
+    margin: 0;
+}
+
+.title-tagline {
+    color: var(--color-ink-soft);
+    font-size: var(--font-base);
+    margin-top: var(--space-3) !important;
+}
+
+.charter-brief {
+    font-size: var(--font-sm);
+    color: var(--color-ink);
+}
+
+/* Credits values must never split across lines, at any viewport width. */
+.price-nowrap,
+[data-price] {
+    white-space: nowrap;
+}
+
+#charter-target-text {
+    color: var(--color-white);
+    font-weight: bold;
+}
+
+.charter-hint,
+.esc-hint {
+    color: var(--color-ink-soft);
+    font-size: var(--font-xs);
+}
+
+.charter-hint[hidden],
+.esc-hint[hidden] {
+    display: none;
 }
 
 .modal-content ul {
@@ -376,23 +454,70 @@ select option {
     flex-direction: column;
     gap: var(--space-1);
     text-align: left;
-    background: #001a1a;
-    border: 2px solid #333;
-    color: var(--color-white);
-    padding: var(--space-2);
+    background: #061418;
+    border: 2px solid #2a4747;
+    color: var(--color-ink);
+    padding: var(--space-2) var(--space-3);
     cursor: pointer;
     font-family: var(--font-mono);
     font-size: var(--font-sm);
+    min-width: 0;
 }
 
 .charter-option[aria-pressed='true'] {
     border-color: var(--color-green);
-    background: #003300;
+    background: #03251c;
+    box-shadow: inset 0 0 12px rgba(0, 255, 128, 0.12);
 }
 
 .charter-option small {
+    color: var(--color-white);
+    line-height: 18px;
+    white-space: nowrap;
+}
+
+.charter-card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-2);
+}
+
+.charter-option strong {
     color: var(--color-cyan);
+    font-size: var(--font-base);
+}
+
+.charter-difficulty {
+    font-size: var(--font-xs);
+    padding: 1px var(--space-2);
+    border: 1px solid currentColor;
+    white-space: nowrap;
+}
+
+.charter-difficulty.recommended {
+    color: var(--color-ink-soft);
+}
+
+.charter-difficulty.veteran {
+    color: var(--color-amber);
+}
+
+.charter-card-meta {
+    color: var(--color-ink-soft);
+    font-size: var(--font-xs);
     line-height: 16px;
+}
+
+.charter-select {
+    color: var(--color-muted);
+    font-size: var(--font-xs);
+    letter-spacing: 0.08em;
+    margin-top: var(--space-1);
+}
+
+.charter-option[aria-pressed='true'] .charter-select {
+    color: var(--color-green);
 }
 
 @media (max-width: 600px) {
@@ -411,6 +536,20 @@ select option {
     margin-top: var(--space-4);
     width: 100%;
     font-family: var(--font-mono);
+}
+
+#welcome-start {
+    background: #0d5c4b;
+    color: #eafff6;
+    border-color: var(--color-cyan);
+    letter-spacing: 0.12em;
+    text-shadow: 0 0 8px rgba(0, 255, 255, 0.5);
+    box-shadow: 0 0 14px rgba(0, 255, 255, 0.2);
+}
+
+#welcome-start:hover {
+    background: #14836a;
+    box-shadow: 0 0 20px rgba(0, 255, 255, 0.45);
 }
 
 .start-button:hover {
@@ -726,6 +865,24 @@ button:active {
 #btn-mute[aria-pressed='true'] {
     color: var(--color-green-soft);
     background: #001a00;
+}
+
+/* AS-POLISH:3 - keep the sound toggle monochrome/terminal-styled even though
+   the game script writes its label as an OS emoji. The script-owned text is
+   hidden visually; the accessible name/title still describe the action. */
+#btn-mute {
+    font-size: 0;
+}
+
+#btn-mute::before {
+    content: '[SND]';
+    font-size: var(--font-xs);
+    letter-spacing: 0.04em;
+}
+
+#btn-mute[aria-pressed='true']::before {
+    content: '[OFF]';
+    color: var(--color-green-soft);
 }
 
 #help-button:hover {
@@ -1109,6 +1266,45 @@ button:active {
         min-height: 44px;
         padding: var(--space-2);
         font-size: var(--font-lg);
+    }
+
+    /* Keep the terminal glyph on phone too (see the desktop mute rule). */
+    #btn-mute {
+        font-size: 0;
+    }
+
+    #btn-mute::before {
+        font-size: var(--font-sm);
+    }
+
+    #welcome-modal h2 {
+        font-size: 26px;
+        line-height: 30px;
+        letter-spacing: 0.08em;
+    }
+
+    .title-lockup {
+        gap: var(--space-2);
+        flex-wrap: wrap;
+    }
+
+    #welcome-modal .modal-subtitle {
+        flex: 0 0 100%;
+        margin-top: 2px;
+    }
+
+    .title-emblem {
+        width: 36px;
+        height: 36px;
+        flex-basis: 36px;
+    }
+
+    #welcome-start {
+        letter-spacing: 0.04em;
+    }
+
+    #welcome-modal .charter-option small {
+        white-space: normal;
     }
 
     .modal-content {
