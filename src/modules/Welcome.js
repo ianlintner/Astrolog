@@ -2,7 +2,7 @@
 // its persistence flag. localStorage access is failure-tolerant, matching
 // astrolog-best in UIManager.
 import { CHARTERS, getCharter } from './balance.js';
-import { formatCredits, goalText } from './CharterCopy.js';
+import { formatCredits } from './CharterCopy.js';
 
 const ONBOARDED_KEY = 'astrolog-onboarded';
 
@@ -55,11 +55,22 @@ export class WelcomeModal {
             markOnboarded();
             this.onStart(chosen);
         });
+        // Mid-game Help can be dismissed with Escape, just like the planner
+        // and notification panels. A first-run charter choice is deliberately
+        // not dismissible: launching is the only way out of the title screen.
+        document.addEventListener('keydown', (event) => {
+            if (event.key !== 'Escape' || !this.isVisible || !this.isHelpMode) return;
+            event.preventDefault();
+            this.hide();
+        });
         for (const option of this.modal?.querySelectorAll('[data-charter]') ?? []) {
             const definition = CHARTERS[option.dataset.charter];
             if (!definition) continue;
             const summary = option.querySelector('[data-charter-summary]');
-            if (summary) summary.textContent = goalText(definition.id);
+            // Cards show the headline numbers; the route condition is already
+            // on the meta line and in the charter brief, so keep this short.
+            if (summary)
+                summary.textContent = `${formatCredits(definition.target)} cr by Day ${definition.days}`;
         }
         this.selectCharter('standard');
     }
@@ -72,6 +83,11 @@ export class WelcomeModal {
                 'aria-pressed',
                 String(option.dataset.charter === this.selectedCharter)
             );
+            const indicator = option.querySelector('.charter-select');
+            if (indicator) {
+                const selected = option.dataset.charter === this.selectedCharter;
+                indicator.textContent = selected ? '● SELECTED' : '○ SELECT';
+            }
         }
         const target = this.modal?.querySelector('#charter-target-text');
         if (target) target.textContent = formatCredits(definition.target);
@@ -98,6 +114,11 @@ export class WelcomeModal {
     show(charterId = 'standard') {
         this.isHelpMode = false;
         if (this.options) this.options.hidden = false;
+        const hint = this.modal?.querySelector('#charter-goal-hint');
+        if (hint) hint.hidden = false;
+        const escHint = this.modal?.querySelector('#welcome-esc-hint');
+        if (escHint) escHint.hidden = true;
+        if (this.startButton) this.startButton.textContent = 'LAUNCH CHARTER →';
         if (this.modal) this.modal.style.display = 'flex';
         this.selectCharter(charterId);
     }
@@ -105,6 +126,12 @@ export class WelcomeModal {
     showHelp(charterId = 'standard') {
         this.isHelpMode = true;
         if (this.options) this.options.hidden = true;
+        const hint = this.modal?.querySelector('#charter-goal-hint');
+        if (hint) hint.hidden = true;
+        const escHint = this.modal?.querySelector('#welcome-esc-hint');
+        if (escHint) escHint.hidden = false;
+        // Closing Help must never feel like restarting the run.
+        if (this.startButton) this.startButton.textContent = 'CLOSE HELP ×';
         if (this.modal) this.modal.style.display = 'flex';
         this.selectCharter(charterId);
     }
