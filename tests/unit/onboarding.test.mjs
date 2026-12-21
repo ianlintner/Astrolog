@@ -23,7 +23,7 @@ describe('Onboarding state machine', () => {
     test('each gameplay event ticks exactly its step once', () => {
         const onboarding = new Onboarding(null, OPTIONS);
         assert.deepEqual(onboarding.observe('depot', { depotCount: 3 }), [
-            { step: 'depot', label: 'Place a depot' },
+            { step: 'depot', label: 'Build a new depot' },
         ]);
         assert.deepEqual(onboarding.observe('depot', { depotCount: 4 }), []);
         assert.deepEqual(onboarding.observe('route', { routeId: 'route-7' }), [
@@ -83,6 +83,27 @@ describe('Onboarding state machine', () => {
         // Persisted baselines win over defaults supplied by the caller.
         assert.equal(restored.state.starterDepots, 2);
         assert.equal(restored.state.starterVehicles, 2);
+    });
+
+    test('relabelled depot step keeps old save keys and baselines intact', () => {
+        const saved = {
+            steps: { depot: true, route: false, delivery: false, freighter: false },
+            playerRouteIds: [],
+            dismissed: false,
+            completed: false,
+            starterDepots: 2,
+            starterVehicles: 2,
+        };
+        const restored = Onboarding.restore(JSON.parse(JSON.stringify(saved)));
+        assert.deepEqual(Object.keys(restored.state.steps), [
+            'depot',
+            'route',
+            'delivery',
+            'freighter',
+        ]);
+        assert.equal(restored.state.steps.depot, true);
+        assert.equal(restored.state.starterDepots, 2);
+        assert.equal(restored.doneCount, 1);
     });
 
     test('completedOnboardingState hides the checklist for returning players', () => {

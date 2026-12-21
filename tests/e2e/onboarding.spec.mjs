@@ -36,7 +36,10 @@ test('first-run checklist, delivery floater, welcome once and New charter', asyn
 
     const checklist = page.locator('#onboarding-checklist');
     await expect(checklist).toBeVisible();
-    await expect(checklist).toContainText('Charter: reach');
+    // Charter progress is shown once, in #charter-hud, not duplicated in the
+    // checklist (AS-POLISH:4).
+    await expect(checklist).not.toContainText('Charter: reach');
+    await expect(page.locator('#charter-progress-text')).toBeVisible();
     await expect(checklist).toContainText('(0/4 complete)');
     const depotStep = checklist.locator('[data-step="depot"]');
     const routeStep = checklist.locator('[data-step="route"]');
@@ -53,7 +56,7 @@ test('first-run checklist, delivery floater, welcome once and New charter', asyn
     });
     await page.locator('#btn-buy-depot').click();
     await expect(depotStep).toHaveClass(/done/);
-    await expect(checklist.locator('[data-step="depot"]')).toContainText('Place a depot');
+    await expect(checklist.locator('[data-step="depot"]')).toContainText('Build a new depot');
 
     // A connected profitable pair, with depots at both ends, for the map planner.
     const pair = await page.evaluate(() => {

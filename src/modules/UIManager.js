@@ -188,7 +188,7 @@ export class UIManager {
         if (price) price.textContent = this.formatNumber(tier.cost);
         if (button) {
             const affordable = this.gameState.credits >= tier.cost;
-            button.title = `Cost: ${this.formatNumber(tier.cost)} credits`;
+            button.title = `Cost: ${this.formatTitleNumber(tier.cost)} credits`;
             button.classList.toggle('tier-unaffordable', !affordable);
         }
         if (options) {
@@ -230,7 +230,7 @@ export class UIManager {
         };
         for (const [id, key] of Object.entries(titles)) {
             const button = document.getElementById(id);
-            if (button) button.title = `Cost: ${this.formatNumber(BALANCE[key])} credits`;
+            if (button) button.title = `Cost: ${this.formatTitleNumber(BALANCE[key])} credits`;
         }
     }
 
@@ -239,10 +239,17 @@ export class UIManager {
         this.audio?.play(name);
     }
 
+    // Titles keep ordinary spaces so external tooling can match them exactly;
+    // visible numbers use NBSP via formatNumber().
+    formatTitleNumber(value) {
+        return this.formatNumber(value).replace(/\u00a0/g, ' ');
+    }
+
+    // NBSP keeps grouped digits on one line inside narrow action buttons.
     formatNumber(value) {
         return Math.floor(value)
             .toString()
-            .replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+            .replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0');
     }
 
     setSaveManager(saveManager, saveCallback, resetCallback) {
@@ -370,7 +377,7 @@ export class UIManager {
 
         const vehicle = this.vehicleManager.createVehicle(tier.id);
         toast(
-            `${tier.id === BALANCE.defaultVehicleTier ? 'Transport' : tier.label} purchased: ${vehicle.name} is now Idle.`,
+            `${tier.id === BALANCE.defaultVehicleTier ? 'Freighter' : tier.label} purchased: ${vehicle.name} is now Idle.`,
             'success'
         );
         this.sfx('purchase');
@@ -443,7 +450,18 @@ export class UIManager {
     }
 
     updateStats() {
-        document.getElementById('credits').textContent = this.gameState.credits;
+        const creditsValue = Math.floor(this.gameState.credits);
+        const incomeValue = Math.floor(this.routeManager.calculateDailyIncome());
+        const creditsEl = document.getElementById('credits');
+        const incomeEl = document.getElementById('daily-income');
+        if (creditsEl) {
+            creditsEl.textContent = creditsValue;
+            this.setSignedValueClass(creditsEl, creditsValue);
+        }
+        if (incomeEl) {
+            incomeEl.textContent = incomeValue;
+            this.setSignedValueClass(incomeEl, incomeValue);
+        }
         document.getElementById('day').textContent = this.gameState.day;
         document.getElementById('vehicle-count').textContent = this.vehicleManager.getCount();
         document.getElementById('depot-count').textContent = this.gameState.getTotalDepots();
@@ -451,8 +469,6 @@ export class UIManager {
             this.gameState.getTotalWarehouses();
         document.getElementById('route-count').textContent =
             this.routeManager.getActiveRoutes().length;
-        document.getElementById('daily-income').textContent =
-            this.routeManager.calculateDailyIncome();
         document.getElementById('trade-rights-count').textContent =
             this.gameState.tradeRights.length;
         document.getElementById('maintenance-cost').textContent =
@@ -469,8 +485,35 @@ export class UIManager {
         this.updateCharter();
     }
 
+    // Semantic HUD colour: warning (amber) for a positive-but-thin buffer,
+    // negative (coral) for a loss. Positive values keep the terminal green.
+    setSignedValueClass(element, value) {
+        element.classList.remove('value-positive', 'value-negative', 'value-warning');
+        if (value < 0) element.classList.add('value-negative');
+        else if (value === 0) element.classList.add('value-warning');
+        else element.classList.add('value-positive');
+    }
+
+    // Short red-days counter next to the charter bar; hidden while solvent.
+    updateBankruptcyWarning() {
+        const badge = document.getElementById('bankruptcy-warning');
+        if (!badge) return;
+        const days = this.gameState.negativeCreditDays ?? 0;
+        // Mirror the counter under the ticket's `negativeDays` name for callers
+        // that read the HUD-facing property; GameState remains untouched.
+        this.gameState.negativeDays = days;
+        badge.hidden = days <= 0;
+        if (days > 0) {
+            badge.textContent = `In the red: ${days}/${BALANCE.bankruptDays} days`;
+            badge.setAttribute('role', 'status');
+        } else {
+            badge.textContent = '';
+        }
+    }
+
     updateCharter() {
         this.refreshOnboardingPanel();
+        this.updateBankruptcyWarning();
         const text = document.getElementById('charter-progress-text');
         const fill = document.getElementById('charter-bar-fill');
         if (!text || !fill) return;
@@ -491,15 +534,42 @@ export class UIManager {
         return this.overlayOpen;
     }
 
+    // DOM-free helpers, unit-tested for ranked order and best-run wording.
+    static rankedStandings(players, credits) {
+        return [
+            ...(players ?? []).map((p) => ({ name: p.name, credits: p.credits, isPlayer: false })),
+            { name: 'Your company', credits, isPlayer: true },
+        ].sort((a, b) => b.credits - a.credits);
+    }
+
+    static bestResultText(best) {
+        const grouped = Math.floor(best.credits)
+            .toString()
+            .replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0');
+        return best.credits < 0
+            ? `Best run so far: ${grouped} cr (Day ${best.day})`
+            : `Best result: ${grouped} cr on Day ${best.day}`;
+    }
+
+    // Escape generated names before embedding them in render HTML.
+    static escapeHtml(value) {
+        return String(value).replace(
+            /[&<>"']/g,
+            (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]
+        );
+    }
+
     showCharterOverlay(charter, best) {
         const overlay = document.getElementById('charter-overlay');
         if (!overlay) return;
 
         const won = charter.isWon;
+        overlay.classList.toggle('charter-won', won);
+        overlay.classList.toggle('charter-lost', !won);
         const activeRoutes = this.routeManager.getActiveRoutes().length;
         document.getElementById('charter-result-title').textContent = won
-            ? '🏆 Charter complete — you won!'
-            : '☠️ Charter failed — you lost';
+            ? '[+] Charter complete — you won!'
+            : '[!] Charter failed — you lost';
         document.getElementById('charter-result-reason').textContent = resultText(
             charter,
             this.gameState,
@@ -519,18 +589,26 @@ export class UIManager {
 
         const rivals = document.getElementById('charter-rivals');
         const players = this.aiCompetitorManager?.getAllAIPlayers() ?? [];
-        rivals.innerHTML = players.length
-            ? players
-                  .map(
-                      (player) =>
-                          `<div>${player.name}: ${this.formatNumber(player.credits)} cr</div>`
-                  )
-                  .join('')
-            : '<div>No rivals</div>';
+        const standings = UIManager.rankedStandings(players, this.gameState.credits);
+        // Names are escaped above; only the fixed markup and formatted numbers
+        // reach innerHTML, so rival names cannot inject markup.
+        rivals.innerHTML = standings
+            .map(
+                (entry, index) =>
+                    `<div class="standing-row${entry.isPlayer ? ' standing-player' : ''}">` +
+                    `<span class="standing-rank">${index + 1}.</span> ` +
+                    `<span class="standing-name">${UIManager.escapeHtml(entry.name)}</span>` +
+                    `<span class="standing-credits">${this.formatNumber(entry.credits)} cr</span>` +
+                    `</div>`
+            )
+            .join('');
 
-        document.getElementById('charter-best').textContent = best
-            ? `Best result: ${this.formatNumber(best.credits)} cr on Day ${best.day}`
-            : `Best result: ${this.formatNumber(this.gameState.credits)} cr on Day ${this.gameState.day}`;
+        const bestElement = document.getElementById('charter-best');
+        const bestResult = best ?? {
+            credits: this.gameState.credits,
+            day: this.gameState.day,
+        };
+        bestElement.textContent = UIManager.bestResultText(bestResult);
         document.getElementById('btn-charter-continue').style.display = won ? 'block' : 'none';
 
         overlay.style.display = 'flex';

@@ -56,8 +56,8 @@ test('createAudio reflects persisted mute and tolerates blocked storage', () => 
     assert.equal(blocked.isMuted(), true);
 });
 
-test('recipe table covers all six SFX events', () => {
-    const expected = ['delivery', 'purchase', 'route', 'error', 'win', 'lose'];
+test('recipe table covers all seven SFX events', () => {
+    const expected = ['delivery', 'purchase', 'route', 'error', 'win', 'lose', 'warning'];
     assert.deepEqual(Object.keys(SFX_RECIPES).sort(), expected.sort());
     for (const name of expected) {
         const recipe = SFX_RECIPES[name];
@@ -121,5 +121,59 @@ test('importing Audio.js constructs no AudioContext', async () => {
     } finally {
         delete globalThis.AudioContext;
         delete globalThis.webkitAudioContext;
+    }
+});
+
+test('warning recipe stays silent when locked or muted and plays both voices otherwise', () => {
+    let starts = 0;
+    let contexts = 0;
+    const Fake = class {
+        constructor() {
+            contexts += 1;
+            this.state = 'running';
+            this.currentTime = 0;
+            this.destination = {};
+        }
+        createGain() {
+            return {
+                gain: {
+                    value: 0,
+                    setValueAtTime() {},
+                    exponentialRampToValueAtTime() {},
+                },
+                connect() {},
+            };
+        }
+        createOscillator() {
+            return {
+                type: 'triangle',
+                frequency: {
+                    setValueAtTime() {},
+                    exponentialRampToValueAtTime() {},
+                },
+                connect() {},
+                start() {
+                    starts += 1;
+                },
+                stop() {},
+            };
+        }
+        resume() {
+            return Promise.resolve();
+        }
+    };
+    globalThis.AudioContext = Fake;
+    try {
+        const audio = createAudio({ storage: memoryStorage() });
+        audio.play('warning');
+        assert.equal(contexts, 0, 'locked audio must not emit');
+        audio.unlock();
+        audio.play('warning');
+        assert.equal(starts, 2, 'the double pulse uses two oscillators');
+        audio.setMuted(true);
+        audio.play('warning');
+        assert.equal(starts, 2, 'muted audio must not emit');
+    } finally {
+        delete globalThis.AudioContext;
     }
 });

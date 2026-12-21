@@ -160,3 +160,111 @@ test('keep trading continues the sandbox with a won charter', async ({ page }) =
     expect(errors).toEqual([]);
     expect(dialogs, `native dialogs: ${dialogs.join('; ')}`).toEqual([]);
 });
+
+test('AS-POLISH:4 negative balance gets semantic colours, badge and warning SFX', async ({
+    page,
+}) => {
+    await startGame(page);
+    await page.evaluate(() => {
+        const game = window.__astrolog;
+        game.audio.unlock();
+        game.routeManager.routes = [];
+        game.gameState.credits = -1000;
+        game.gameState.negativeCreditDays = 1;
+        game.uiManager.updateAll();
+        const played = [];
+        const original = game.audio.play.bind(game.audio);
+        game.audio.play = (name) => {
+            played.push(name);
+            original(name);
+        };
+        window.__played = played;
+    });
+
+    await expect(page.locator('#credits')).toHaveClass(/value-negative/);
+    await expect(page.locator('#daily-income')).toHaveClass(/value-negative/);
+    await expect(page.locator('#bankruptcy-warning')).toBeVisible();
+    await expect(page.locator('#bankruptcy-warning')).toHaveText('In the red: 1/3 days');
+    const colours = await page.evaluate(() => ({
+        credits: getComputedStyle(document.getElementById('credits')).color,
+        income: getComputedStyle(document.getElementById('daily-income')).color,
+    }));
+    expect(colours.credits).toBe('rgb(255, 107, 107)');
+    expect(colours.income).toBe('rgb(255, 107, 107)');
+
+    await page.clock.runFor(5000);
+    expect(await page.evaluate(() => window.__played)).toContain('warning');
+
+    await page.evaluate(() => {
+        const game = window.__astrolog;
+        game.gameState.credits = 10000;
+        game.gameState.negativeCreditDays = 0;
+        game.uiManager.updateAll();
+    });
+    await expect(page.locator('#credits')).toHaveClass(/value-positive/);
+    await expect(page.locator('#bankruptcy-warning')).toBeHidden();
+});
+
+test('AS-POLISH:4 loss overlay uses coral styling and ranked standings', async ({ page }) => {
+    await startGame(page);
+    await page.evaluate(() => {
+        const game = window.__astrolog;
+        game.routeManager.routes = [];
+        game.vehicleManager.vehicles.forEach((v) => {
+            v.assignedRoute = null;
+        });
+        game.gameState.day = 119;
+        game.gameState.credits = -4400;
+        localStorage.setItem(
+            'astrolog-best',
+            JSON.stringify({ credits: -4400, day: 5, status: 'lost' })
+        );
+    });
+    await page.clock.runFor(2 * 5000);
+
+    const overlay = page.locator('#charter-overlay');
+    await expect(overlay).toBeVisible();
+    await expect(overlay).toHaveClass(/charter-lost/);
+    await expect(overlay).not.toHaveClass(/charter-won/);
+    const headingColour = await overlay
+        .locator('#charter-result-title')
+        .evaluate((el) => getComputedStyle(el).color);
+    expect(headingColour).toBe('rgb(255, 107, 107)');
+
+    const rows = await overlay.locator('#charter-rivals .standing-row').allTextContents();
+    expect(rows.length).toBeGreaterThan(1);
+    expect(rows.some((row) => row.includes('Your company'))).toBe(true);
+    const ranked = await page.evaluate(() =>
+        [...document.querySelectorAll('#charter-rivals .standing-row')].map((row) =>
+            Number(row.querySelector('.standing-credits').textContent.replace(/[^0-9-]/g, ''))
+        )
+    );
+    expect(ranked).toEqual([...ranked].sort((a, b) => b - a));
+    await expect(overlay.locator('#charter-best')).toContainText('Best run so far:');
+    await expect(overlay.locator('#charter-best')).toContainText('Day 5');
+});
+
+test('AS-POLISH:4 price spans never break a grouped number at 1280x720', async ({ page }) => {
+    await startGame(page);
+    await page.evaluate(() => {
+        window.__astrolog.uiManager.setSelectedSystem(window.__astrolog.initialStartingSystem);
+    });
+    const prices = await page.evaluate(() =>
+        [...document.querySelectorAll('#ui-panel [data-price]')]
+            .filter((el) => el.getClientRects().length)
+            .map((el) => {
+                const range = document.createRange();
+                range.selectNodeContents(el);
+                return {
+                    text: el.textContent,
+                    rects: range.getClientRects().length,
+                    nowrap: getComputedStyle(el).whiteSpace,
+                };
+            })
+    );
+    expect(prices.length).toBeGreaterThan(0);
+    for (const price of prices) {
+        expect(price.nowrap, price.text).toBe('nowrap');
+        expect(price.rects, `price split across lines: ${price.text}`).toBe(1);
+    }
+});
