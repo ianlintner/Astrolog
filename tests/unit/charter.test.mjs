@@ -10,6 +10,7 @@ import {
 import { BALANCE } from '../../src/modules/balance.js';
 import { formatCredits, resultText } from '../../src/modules/CharterCopy.js';
 import { GameState } from '../../src/modules/GameState.js';
+import { UIManager } from '../../src/modules/UIManager.js';
 
 function stateAt(day, credits) {
     const gameState = new GameState();
@@ -17,6 +18,28 @@ function stateAt(day, credits) {
     gameState.credits = credits;
     return gameState;
 }
+
+test('end-screen standings rank rivals and the player by credits', () => {
+    const standings = UIManager.rankedStandings(
+        [
+            { name: 'LowCo', credits: 100 },
+            { name: 'StarCorp Industries', credits: 900000 },
+        ],
+        500000
+    );
+    assert.deepEqual(
+        standings.map((entry) => entry.name),
+        ['StarCorp Industries', 'Your company', 'LowCo']
+    );
+    assert.equal(standings[1].isPlayer, true);
+});
+
+test('a negative best run is labelled as a run, not a celebrated result', () => {
+    assert.match(UIManager.bestResultText({ credits: -4400, day: 5 }), /^Best run so far:/);
+    assert.match(UIManager.bestResultText({ credits: -4400, day: 5 }), /Day 5/);
+    assert.match(UIManager.bestResultText({ credits: 120000, day: 9 }), /^Best result:/);
+    assert.ok(UIManager.bestResultText({ credits: -4400, day: 5 }).includes('4\u00a0400'));
+});
 
 test('charter is won at the target inside the deadline', () => {
     const charter = new Charter();

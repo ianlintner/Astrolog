@@ -85,6 +85,59 @@ test('layout: panel content stays inside the 1280px viewport', async ({ page }) 
     ).toBeLessThanOrEqual(overflow.clientWidth);
 });
 
+test('AS-POLISH:4 keyboard [ ] cycles systems and c recenters without touching form inputs', async ({
+    page,
+}) => {
+    await startGame(page);
+
+    const initial = await page.evaluate(() => window.__astrolog.uiManager.selectedSystem?.id);
+    await page.keyboard.press(']');
+    const next = await page.evaluate(() => ({
+        id: window.__astrolog.uiManager.selectedSystem?.id,
+        camera: { ...window.__astrolog.renderer.camera },
+    }));
+    expect(next.id).not.toBe(initial);
+
+    await page.keyboard.press('[');
+    expect(await page.evaluate(() => window.__astrolog.uiManager.selectedSystem?.id)).toBe(initial);
+
+    // Focus inside a form control must swallow the shortcuts: the camera must
+    // not recenter (a native select may still change its own value).
+    await page.locator('#route-form-advanced > summary').click();
+    await page.locator('#route-from').focus();
+    const beforeFormKey = await page.evaluate(() => ({
+        x: window.__astrolog.renderer.camera.targetX,
+        y: window.__astrolog.renderer.camera.targetY,
+    }));
+    await page.keyboard.press(']');
+    const afterFormKey = await page.evaluate(() => ({
+        x: window.__astrolog.renderer.camera.targetX,
+        y: window.__astrolog.renderer.camera.targetY,
+    }));
+    expect(afterFormKey).toEqual(beforeFormKey);
+
+    await page.evaluate(() => document.activeElement?.blur());
+
+    // c recenters on the selected system even after a manual pan.
+    await page.evaluate(() => {
+        const game = window.__astrolog;
+        game.renderer.panCamera(500, 500);
+    });
+    await page.keyboard.press('c');
+    const centered = await page.evaluate(() => {
+        const game = window.__astrolog;
+        return {
+            targetX: game.renderer.camera.targetX,
+            targetY: game.renderer.camera.targetY,
+            system: game.uiManager.selectedSystem,
+            width: game.renderer.logicalWidth,
+            height: game.renderer.logicalHeight,
+        };
+    });
+    expect(Math.abs(centered.targetX + centered.system.x - centered.width / 2)).toBeLessThan(1);
+    expect(Math.abs(centered.targetY + centered.system.y - centered.height / 2)).toBeLessThan(1);
+});
+
 test('layout: collapsed sections open on click and remember their state', async ({ page }) => {
     await startGame(page);
 

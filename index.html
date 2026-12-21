@@ -77,6 +77,17 @@
                 <p id="charter-goal-hint" class="charter-hint">
                     Standard: the original charter, no route requirement.
                 </p>
+                <p>
+                    You start with 2 depots, 2 freighters (1 idle) and one earning route. Follow the
+                    <span class="highlight">first-run checklist</span> on the charter HUD to build a
+                    new depot, create a route, make your first delivery and buy a freighter.
+                </p>
+                <p>
+                    Prices: depot <span data-price="depotCost" class="price-value">4 000</span>cr ·
+                    freighter <span data-price="vehicleCost" class="price-value">240 000</span>cr ·
+                    trade rights
+                    <span data-price="exclusiveRightsCost" class="price-value">150 000</span>cr.
+                </p>
                 <p id="welcome-esc-hint" class="esc-hint" hidden>
                     Press ESC to close and resume your current run.
                 </p>
@@ -124,9 +135,10 @@
                 <div id="charter-hud">
                     <div class="stat clearfix">
                         <span class="stat-label">Charter:</span>
-                        <span id="charter-progress-text">10 000 / 1 500 000 cr · Day 1 / 120</span>
+                        <span id="charter-progress-text">10 000 / 1 500 000 cr · Day 1 / 120</span>
                     </div>
                     <div class="charter-bar"><div id="charter-bar-fill"></div></div>
+                    <div id="bankruptcy-warning" class="bankruptcy-warning" hidden></div>
                     <div id="onboarding-checklist"></div>
                 </div>
 
@@ -165,10 +177,13 @@
                     <summary>Actions</summary>
                     <div class="action-buttons">
                         <button id="btn-buy-depot" title="Cost: 4 000 credits">
-                            Buy Depot (<span data-price="depotCost">4 000</span>cr)
+                            Buy Depot (<span data-price="depotCost" class="price-value">4 000</span
+                            >cr)
                         </button>
                         <button id="btn-buy-warehouse" title="Cost: 20 000 credits">
-                            Buy Warehouse (<span data-price="warehouseCost">20 000</span>cr)
+                            Buy Warehouse (<span data-price="warehouseCost" class="price-value"
+                                >20 000</span
+                            >cr)
                         </button>
                         <div
                             id="vehicle-tier-options"
@@ -206,14 +221,17 @@
                             class="tier-tradeoff"
                             aria-live="polite"
                         ></div>
-                        <button id="btn-buy-vehicle" title="Cost: 240 000 credits">
+                        <button id="btn-buy-vehicle" title="Cost: 240 000 credits">
                             Buy <span id="vehicle-tier-name">Hauler</span> (<span
                                 data-price="vehicleCost"
-                                >240 000</span
+                                class="price-value"
+                                >240 000</span
                             >cr)
                         </button>
                         <button id="btn-buy-slot" title="Cost: 30 000 credits">
-                            Buy Port Slot (<span data-price="portSlotCost">30 000</span>cr)
+                            Buy Port Slot (<span data-price="portSlotCost" class="price-value"
+                                >30 000</span
+                            >cr)
                         </button>
                     </div>
                 </details>
@@ -247,15 +265,20 @@
                     <p class="hint">
                         Purchase exclusive rights to prevent AI competitors from using a route.
                         Costs
-                        <span data-price="exclusiveRightsCost">150 000</span>cr upfront +
-                        <span data-price="tradeRightsMaintenancePerDay">2 000</span>cr/day
-                        maintenance.
+                        <span data-price="exclusiveRightsCost" class="price-value">150 000</span>cr
+                        upfront +
+                        <span data-price="tradeRightsMaintenancePerDay" class="price-value"
+                            >2 000</span
+                        >cr/day maintenance.
                     </p>
                     <select id="exclusive-route">
                         <option value="">Select Your Route...</option>
                     </select>
                     <button id="btn-buy-exclusive">
-                        Buy Exclusive Rights (<span data-price="exclusiveRightsCost">150 000</span
+                        Buy Exclusive Rights (<span
+                            data-price="exclusiveRightsCost"
+                            class="price-value"
+                            >150 000</span
                         >cr)
                     </button>
                 </details>
@@ -329,14 +352,14 @@
                         start a new game.
                     </p>
                     <button id="btn-save-game" title="Save your current game progress">
-                        💾 Save Game
+                        [SAVE] Save Game
                     </button>
                     <button
                         id="btn-reset-game"
                         class="danger-button"
                         title="Start a new game (current progress will be lost)"
                     >
-                        🗑️ New Game
+                        [NEW] New Game
                     </button>
                 </details>
             </div>
@@ -350,12 +373,12 @@
                 <p id="charter-result-reason"></p>
                 <h3>Final position</h3>
                 <div id="charter-stats"></div>
-                <h3>Rival standings</h3>
+                <h3>Standings</h3>
                 <div id="charter-rivals"></div>
                 <p id="charter-best" class="highlight"></p>
-                <button id="btn-charter-restart" class="start-button">🆕 New charter</button>
+                <button id="btn-charter-restart" class="start-button">[NEW] New charter</button>
                 <button id="btn-charter-continue" class="start-button">
-                    ♾️ Keep trading (sandbox)
+                    [LOOP] Keep trading (sandbox)
                 </button>
             </div>
         </div>

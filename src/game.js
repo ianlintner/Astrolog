@@ -200,6 +200,9 @@ class Game {
             }
         );
 
+        // Keyboard map navigation uses the same renderer/uiManager selection path.
+        this.setupKeyboardMapNav();
+
         // Select initial system if this is a new game
         if (this.initialStartingSystem) {
             this.renderer.setSelectedSystem(this.initialStartingSystem);
@@ -258,7 +261,7 @@ class Game {
         const render = () => {
             const muted = this.audio.isMuted();
             button.setAttribute('aria-pressed', String(muted));
-            button.textContent = muted ? '🔇' : '🔊';
+            button.textContent = muted ? '[OFF]' : '[SND]';
             button.title = muted ? 'Unmute sound' : 'Mute sound';
         };
         render();
@@ -266,6 +269,48 @@ class Game {
             this.audio.unlock();
             this.audio.setMuted(!this.audio.isMuted());
             render();
+        });
+    }
+
+    // Lightweight keyboard map navigation. Form controls and modal overlays
+    // keep their own key handling; [ / ] cycle systems, c recenters.
+    setupKeyboardMapNav() {
+        document.addEventListener('keydown', (event) => {
+            if (event.altKey || event.ctrlKey || event.metaKey) return;
+            const target = event.target;
+            if (target?.isContentEditable) return;
+            if (target && ['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON'].includes(target.tagName)) {
+                return;
+            }
+            if (this.uiManager?.isCharterOverlayOpen()) return;
+            for (const id of ['welcome-modal', 'confirm-modal']) {
+                const overlay = document.getElementById(id);
+                if (overlay && getComputedStyle(overlay).display !== 'none') return;
+            }
+
+            const key = event.key;
+            const systems = this.starSystemManager?.starSystems ?? [];
+            if (!systems.length) return;
+            const selected = this.uiManager?.selectedSystem;
+
+            if (key === 'c' || key === 'C') {
+                if (!selected) return;
+                event.preventDefault();
+                this.renderer.centerCamera(selected.x, selected.y);
+                return;
+            }
+            if (key !== '[' && key !== ']') return;
+
+            const owned = systems.filter((s) => this.gameState.getDepotCount(s.id) > 0);
+            const pool = owned.length ? owned : systems;
+            const currentIndex = selected ? pool.findIndex((s) => s.id === selected.id) : -1;
+            const step = key === ']' ? 1 : -1;
+            const next = pool[(currentIndex + step + pool.length) % pool.length];
+            event.preventDefault();
+            this.renderer.setSelectedSystem(next);
+            this.uiManager.setSelectedSystem(next);
+            this.renderer.centerCamera(next.x, next.y);
+            this.updateDrawerSummary();
         });
     }
 
@@ -327,7 +372,7 @@ class Game {
         if (!summary) return;
         const credits = Math.floor(this.gameState.credits)
             .toString()
-            .replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+            .replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0');
         const percent = Math.round(
             Math.max(0, Math.min(100, (this.gameState.credits / this.charter.target) * 100))
         );
@@ -354,6 +399,11 @@ class Game {
         if (this.uiManager?.isCharterOverlayOpen()) return;
 
         advanceWorldDay(this);
+
+        // AS-POLISH:4 - negative cash flow gets a low procedural double pulse
+        // once per day while the charter is still running. Audio.play already
+        // no-ops when locked or muted; no external asset is loaded.
+        if (this.gameState.credits < 0 && this.charter.isRunning) this.audio.play('warning');
 
         // Per-delivery events are observational only: economy numbers above stay
         // exactly as they were in the headless sim.

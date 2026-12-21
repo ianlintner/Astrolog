@@ -46,7 +46,7 @@ test('audio: lazy unlock, persisted mute, silent purchase, and layout at both si
     await expect(mute).toHaveAttribute('aria-pressed', 'false');
     await mute.click();
     await expect(mute).toHaveAttribute('aria-pressed', 'true');
-    await expect(mute).toHaveText('🔇');
+    await expect(mute).toHaveText('[OFF]');
 
     await page.reload();
     await page.waitForFunction(

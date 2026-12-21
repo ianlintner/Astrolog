@@ -68,6 +68,15 @@ export const SFX_RECIPES = {
         duration: 0.45,
         layers: [],
     },
+    // AS-POLISH:4 - short low double pulse for a negative cash balance. The
+    // second voice is a delayed oscillator, so no audio asset is involved.
+    warning: {
+        type: 'triangle',
+        from: 196,
+        to: 160,
+        duration: 0.12,
+        layers: [{ type: 'triangle', from: 175, to: 140, duration: 0.14, delay: 0.2 }],
+    },
 };
 
 const MASTER_GAIN = 0.15;

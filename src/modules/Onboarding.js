@@ -3,7 +3,7 @@
 export const ONBOARDING_STEPS = Object.freeze(['depot', 'route', 'delivery', 'freighter']);
 
 export const STEP_LABELS = Object.freeze({
-    depot: 'Place a depot',
+    depot: 'Build a new depot',
     route: 'Create a route',
     delivery: 'Make your first delivery',
     freighter: 'Buy a freighter',
