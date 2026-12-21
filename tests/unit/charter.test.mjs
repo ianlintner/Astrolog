@@ -180,11 +180,19 @@ test('best results are stored per charter, with charter 1 keeping its old key', 
     assert.equal(isBetterResult(express, { credits: 2000000, day: 49 }), false);
 });
 
+test('credits are grouped with non-breaking spaces so numbers never wrap', () => {
+    assert.equal(formatCredits(1500000), '1\u00a0500\u00a0000');
+    assert.equal(formatCredits(2000000), '2\u00a0000\u00a0000');
+    assert.equal(formatCredits(999), '999');
+    assert.equal(formatCredits(1000.9), '1\u00a0000');
+    assert.doesNotMatch(formatCredits(1500000), / /);
+});
+
 test('express overlay copy names the route condition on win and on deadline loss', () => {
     const express = new Charter({ charterId: 'express' });
     express.check(stateAt(80, express.target), 3);
     const win = resultText(express, stateAt(80, express.target), 3);
-    assert.match(win, /2 000 000 credits on Day 80/);
+    assert.match(win, /2\u00a0000\u00a0000 credits on Day 80/);
     assert.match(win, /active routes/);
 
     const lost = new Charter({ charterId: 'express' });

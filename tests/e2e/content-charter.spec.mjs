@@ -58,11 +58,29 @@ test('charter selection: Express win copy, then Standard again', async ({ page }
     await expect(page.locator('#welcome-modal')).toBeVisible();
     const options = page.locator('#charter-options [data-charter]');
     await expect(options).toHaveCount(2);
+    // The first-run charter choice is not dismissible with Escape.
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#welcome-modal')).toBeVisible();
+
     await expect(page.locator('[data-charter="standard"]')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('#charter-target-text')).toHaveText('1 500 000');
+    await expect(page.locator('[data-charter="standard"] .charter-difficulty')).toHaveText(
+        'Recommended'
+    );
+    await expect(page.locator('[data-charter="express"] .charter-difficulty')).toHaveText(
+        'Hard · Veteran'
+    );
+    await expect(page.locator('[data-charter="standard"] .charter-select')).toContainText(
+        'SELECTED'
+    );
+    await expect(page.locator('[data-charter="express"] .charter-select')).toContainText('SELECT');
 
     await page.locator('[data-charter="express"]').click();
     await expect(page.locator('[data-charter="express"]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('[data-charter="express"] .charter-select')).toContainText(
+        'SELECTED'
+    );
+    await expect(page.locator('[data-charter="standard"] .charter-select')).toContainText('SELECT');
     await expect(page.locator('#charter-target-text')).toHaveText('2 000 000');
     await expect(page.locator('#charter-days-text')).toHaveText('100');
     await expect(page.locator('#charter-goal-extra')).toContainText('3 active routes');
@@ -102,7 +120,7 @@ test('charter selection: Express win copy, then Standard again', async ({ page }
 
     await forceWin(page);
     reason = page.locator('#charter-overlay #charter-result-reason');
-    await expect(reason).toHaveText(/You reached 1 500 000 credits on Day \d+\./);
+    await expect(reason).toHaveText(/You reached 1\u00a0500\u00a0000 credits on Day \d+\./);
     await expect(reason).not.toContainText('active routes');
     expect(
         await page.evaluate(() => JSON.parse(localStorage.getItem('astrolog-best')))
@@ -145,6 +163,7 @@ test('Help mid-game keeps the current charter and does not wipe progress', async
         charter: window.__astrolog.charter.charterId,
         day: window.__astrolog.gameState.day,
         routes: window.__astrolog.routeManager.routes.length,
+        credits: window.__astrolog.gameState.credits,
     }));
     expect(before.charter).toBe('express');
     expect(before.day).toBe(2);
@@ -154,18 +173,25 @@ test('Help mid-game keeps the current charter and does not wipe progress', async
     await expect(welcome).toBeVisible();
     await expect(page.locator('#charter-options')).toBeHidden();
     await expect(page.locator('#charter-target-text')).toHaveText('2 000 000');
+    await expect(welcome.locator('#welcome-start')).toContainText('CLOSE HELP');
+    await expect(page.locator('#welcome-esc-hint')).toBeVisible();
+    const saveBefore = await page.evaluate(() =>
+        localStorage.getItem('space-logistics-tycoon-save')
+    );
 
-    await welcome.locator('.start-button').click();
+    // Escape dismisses Help without touching the save, charter or game state.
+    await page.keyboard.press('Escape');
     await expect(welcome).toBeHidden();
     const after = await page.evaluate(() => ({
         charter: window.__astrolog.charter.charterId,
         day: window.__astrolog.gameState.day,
         routes: window.__astrolog.routeManager.routes.length,
+        credits: window.__astrolog.gameState.credits,
     }));
     expect(after).toEqual(before);
-    expect(
-        await page.evaluate(() => JSON.parse(localStorage.getItem('space-logistics-tycoon-save')))
-    ).not.toBeNull();
+    expect(await page.evaluate(() => localStorage.getItem('space-logistics-tycoon-save'))).toBe(
+        saveBefore
+    );
 
     expect(errors, `console/page errors: ${errors.join('; ')}`).toEqual([]);
     expect(dialogs, `native dialogs: ${dialogs.join('; ')}`).toEqual([]);
