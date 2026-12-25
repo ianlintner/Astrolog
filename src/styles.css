@@ -472,6 +472,7 @@ select option {
 
 .charter-option small {
     color: var(--color-white);
+    font-size: var(--font-sm);
     line-height: 18px;
     white-space: nowrap;
 }
@@ -1491,5 +1492,94 @@ button:active {
         max-width: 100%;
         min-height: 44px;
         line-height: 20px;
+    }
+}
+
+/* AS-FIT: the welcome window is a flex column with a pinned footer. Only the
+   copy above it scrolls, so Launch Charter is reachable in every frame. */
+#welcome-modal .modal-content {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100dvh - 2 * var(--space-3));
+    width: calc(100vw - 2 * var(--space-3));
+    max-width: 640px;
+    padding: var(--space-4);
+    overflow: hidden;
+}
+
+#welcome-modal .welcome-scroll {
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-right: var(--space-1);
+}
+
+#welcome-modal .welcome-footer {
+    flex: 0 0 auto;
+    padding-top: var(--space-2);
+    border-top: 1px solid #1b4d4d;
+}
+
+#welcome-modal .welcome-footer .start-button {
+    margin-top: 0;
+    min-height: 46px;
+}
+
+/* Short frames: shrink the logo, drop repeated copy and keep the two charter
+   cards side by side (even on a narrow phone). */
+@media (max-height: 700px) {
+    #welcome-modal .modal-content {
+        padding: var(--space-2) var(--space-3);
+    }
+
+    #welcome-modal .welcome-verbose,
+    #welcome-modal .title-lockup {
+        display: none;
+    }
+
+    #welcome-modal #charter-options {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        margin: var(--space-2) 0;
+    }
+
+    #welcome-modal .charter-option {
+        min-height: 44px;
+        padding: var(--space-1) var(--space-2);
+    }
+
+    #welcome-modal .charter-option small {
+        white-space: normal;
+    }
+
+    #welcome-modal .charter-brief {
+        margin: 0;
+        line-height: 16px;
+    }
+
+    #welcome-modal .welcome-footer .start-button {
+        min-height: 44px;
+        padding: var(--space-2);
+        font-size: var(--font-base);
+    }
+}
+
+/* The side panel already scrolls (overflow-y: auto); make the affordance
+   explicit in short landscape frames and keep its content finger-scrollable. */
+@media (max-height: 420px) and (min-width: 601px) {
+    #ui-panel {
+        overscroll-behavior: contain;
+        scrollbar-color: var(--color-green) transparent;
+        scrollbar-width: thin;
+    }
+}
+
+/* In short landscape windows the expanded phone drawer must scroll internally
+   rather than clip the system panel. */
+@media (max-height: 420px) and (max-width: 600px) {
+    #ui-panel.drawer-expanded {
+        max-height: calc(100dvh - 40px);
+        height: calc(100dvh - 40px);
+        overflow-y: auto;
     }
 }

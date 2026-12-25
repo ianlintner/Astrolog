@@ -47,22 +47,41 @@ export class WelcomeModal {
             if (!option || !Object.hasOwn(CHARTERS, option.dataset.charter)) return;
             this.selectCharter(option.dataset.charter);
         });
-        this.startButton?.addEventListener('click', () => {
-            const chosen = this.selectedCharter;
-            const wasHelp = this.isHelpMode;
-            this.hide();
-            if (wasHelp) return;
-            markOnboarded();
-            this.onStart(chosen);
-        });
+        this.startButton?.addEventListener('click', () => this.activateStart());
         // Mid-game Help can be dismissed with Escape, just like the planner
         // and notification panels. A first-run charter choice is deliberately
         // not dismissible: launching is the only way out of the title screen.
         document.addEventListener('keydown', (event) => {
-            if (event.key !== 'Escape' || !this.isVisible || !this.isHelpMode) return;
+            if (!this.isVisible) return;
+            if (event.key === 'Escape' && this.isHelpMode) {
+                event.preventDefault();
+                this.hide();
+                return;
+            }
+            // AS-FIT: Enter from the welcome window launches the selected
+            // charter. Let buttons handle their own Enter so a focused charter
+            // card still selects rather than silently launching the old pick.
+            if (event.key !== 'Enter' || event.repeat) return;
+            const target = event.target;
+            if (target instanceof HTMLElement && target.closest('button')) return;
             event.preventDefault();
-            this.hide();
+            this.activateStart();
         });
+        // AS-FIT: gamepad A (button 0) launches too. Poll only while the modal
+        // is visible and require a fresh press so one tap is one launch.
+        this.gamepadPressed = false;
+        this.pollGamepad = () => {
+            if (this.isVisible) {
+                const pad = this.readGamepad();
+                const pressed = Boolean(pad?.buttons?.[0]?.pressed);
+                if (pressed && !this.gamepadPressed) this.activateStart();
+                this.gamepadPressed = pressed;
+            } else {
+                this.gamepadPressed = false;
+            }
+            requestAnimationFrame(this.pollGamepad);
+        };
+        requestAnimationFrame(this.pollGamepad);
         for (const option of this.modal?.querySelectorAll('[data-charter]') ?? []) {
             const definition = CHARTERS[option.dataset.charter];
             if (!definition) continue;
@@ -73,6 +92,26 @@ export class WelcomeModal {
                 summary.textContent = `${formatCredits(definition.target)} cr by Day ${definition.days}`;
         }
         this.selectCharter('standard');
+    }
+
+    // Single launch path shared by click, Enter and gamepad A.
+    activateStart() {
+        if (!this.isVisible) return;
+        const chosen = this.selectedCharter;
+        const wasHelp = this.isHelpMode;
+        this.hide();
+        if (wasHelp) return;
+        markOnboarded();
+        this.onStart(chosen);
+    }
+
+    readGamepad() {
+        try {
+            const pads = navigator.getGamepads?.() ?? [];
+            return [...pads].find((pad) => pad?.connected);
+        } catch {
+            return null;
+        }
     }
 
     selectCharter(id) {
