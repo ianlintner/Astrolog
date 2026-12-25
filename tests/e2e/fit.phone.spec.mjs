@@ -6,6 +6,9 @@ for (const viewport of [
     { width: 382, height: 280 },
     { width: 390, height: 664 },
     { width: 600, height: 421 },
+    // Landscape phone sizes under the mobile-browser project (isMobile).
+    { width: 750, height: 260 },
+    { width: 750, height: 342 },
 ]) {
     const name = `${viewport.width}x${viewport.height}`;
     test(`AS-FIT phone: drawer scrolls internally at ${name}`, async ({ page }) => {
@@ -23,8 +26,10 @@ for (const viewport of [
         await page.locator('#welcome-start').click();
         await expect(page.locator('#welcome-modal')).toBeHidden();
 
-        await page.locator('#drawer-toggle').click();
-        await expect(page.locator('#drawer-toggle')).toHaveAttribute('aria-expanded', 'true');
+        if (viewport.width <= 600) {
+            await page.locator('#drawer-toggle').click();
+            await expect(page.locator('#drawer-toggle')).toHaveAttribute('aria-expanded', 'true');
+        }
         await expect
             .poll(() => page.locator('#ui-panel').evaluate((el) => getComputedStyle(el).overflowY))
             .toBe('auto');
@@ -41,7 +46,7 @@ for (const viewport of [
             };
         });
         expect(state.top).toBeGreaterThanOrEqual(-0.5);
-        if (viewport.height <= 420) {
+        if (viewport.width <= 600 && viewport.height <= 420) {
             expect(
                 state.top,
                 'expanded drawer must leave part of the map visible'
@@ -53,6 +58,12 @@ for (const viewport of [
         await page.locator('#ui-panel').evaluate((el) => {
             el.scrollTop = el.scrollHeight;
         });
+        const reset = await page.locator('#btn-reset-game').boundingBox();
+        expect(
+            reset.y,
+            `reset button must be in view after scrolling at ${name}`
+        ).toBeGreaterThanOrEqual(-0.5);
+        expect(reset.y + reset.height).toBeLessThanOrEqual(viewport.height + 0.5);
         await expect(page.locator('#btn-reset-game')).toBeVisible();
         expect(
             await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)

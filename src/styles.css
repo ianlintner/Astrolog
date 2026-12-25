@@ -1527,15 +1527,33 @@ button:active {
 }
 
 /* Short frames: shrink the logo, drop repeated copy and keep the two charter
-   cards side by side (even on a narrow phone). */
+   cards side by side (even on a narrow phone). The logo itself — emblem and
+   game name — stays visible; only its repeated subtitle/verbose copy goes. */
 @media (max-height: 700px) {
     #welcome-modal .modal-content {
         padding: var(--space-2) var(--space-3);
     }
 
     #welcome-modal .welcome-verbose,
-    #welcome-modal .title-lockup {
+    #welcome-modal .title-lockup .modal-subtitle {
         display: none;
+    }
+
+    #welcome-modal .title-lockup {
+        gap: var(--space-2);
+        padding-bottom: var(--space-1);
+    }
+
+    #welcome-modal .title-emblem {
+        width: 26px;
+        height: 26px;
+        flex-basis: 26px;
+    }
+
+    #welcome-modal h2 {
+        font-size: 20px;
+        line-height: 26px;
+        letter-spacing: 0.08em;
     }
 
     #welcome-modal #charter-options {
@@ -1579,6 +1597,30 @@ button:active {
         overscroll-behavior: contain;
         scrollbar-color: var(--color-green) transparent;
         scrollbar-width: thin;
+    }
+}
+
+/* AS-FIT: in short or phone frames every panel control is finger-sized,
+   including selects and section summaries. These rules are not phone-only:
+   short desktop landscape windows need the same floor. */
+@media (max-height: 700px), (max-width: 600px) {
+    #ui-panel button,
+    #ui-panel select,
+    #ui-panel details > summary,
+    #ui-panel .tier-option,
+    #ui-panel .best-trade-plan {
+        box-sizing: border-box;
+        max-width: 100%;
+        min-height: 44px;
+        line-height: 20px;
+        font-size: var(--font-xs);
+    }
+
+    #ui-panel #onboarding-dismiss,
+    #ui-panel .action-buttons button,
+    #ui-panel .tier-option,
+    #ui-panel .best-trade-plan {
+        padding: var(--space-2);
     }
 }
 

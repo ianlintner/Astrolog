@@ -58,39 +58,48 @@ export class WelcomeModal {
                 this.hide();
                 return;
             }
-            // AS-FIT: Enter launches from the first-run window only. A focused
-            // charter card selects its charter and launches in the same press;
-            // Help keeps its own button focus behaviour and is never launched.
-            if (event.key !== 'Enter' || event.repeat || this.isHelpMode) return;
-            const target = event.target;
-            const card = target instanceof Element ? target.closest('[data-charter]') : null;
-            if (card && this.options?.contains(card)) {
-                event.preventDefault();
-                this.selectCharter(card.dataset.charter);
-                this.activateStart();
+            // AS-FIT: Enter launches the *selected* charter from the first-run
+            // window only. A focused card keeps its native button behaviour
+            // (select on Enter); it must never launch some other charter.
+            // Modified Enter (Ctrl/Cmd/Alt/Shift) is not a launch shortcut.
+            if (
+                event.key !== 'Enter' ||
+                event.repeat ||
+                this.isHelpMode ||
+                event.ctrlKey ||
+                event.metaKey ||
+                event.altKey ||
+                event.shiftKey
+            )
                 return;
-            }
-            // Only launch when no control owns the key: a focused button handles
-            // its own Enter, and preventDefault must not swallow that.
             const active = document.activeElement;
             if (active && active !== document.body && active !== document.documentElement) return;
-            if (active instanceof Element && active.closest('#welcome-modal')) return;
             event.preventDefault();
             this.activateStart();
         });
         // AS-FIT: gamepad A (button 0) launches during the first-run window.
         // Polling starts with show()/showHelp() and stops on hide(), so no rAF
-        // loop survives the modal. The pressed edge is reset every time the
-        // window opens: a stuck button cannot launch on the opening frame.
-        this.gamepadPressed = false;
+        // loop survives the modal. Each controller gets its own press edge:
+        // an absent controller is not a release for the others, and a pad
+        // first seen with A already held cannot launch on the opening frame.
+        this.gamepadPressed = new Map();
         this.gamepadFrame = null;
         this.pollGamepad = () => {
             this.gamepadFrame = null;
             if (!this.isVisible) return;
-            const pad = this.readGamepad();
-            const pressed = Boolean(pad?.buttons?.[0]?.pressed);
-            if (pressed && !this.gamepadPressed) this.activateStart();
-            this.gamepadPressed = pressed;
+            const pads = this.readGamepads();
+            for (let slot = 0; slot < pads.length; slot += 1) {
+                const pad = pads[slot];
+                const index = this.gamepadIndex(pad, slot);
+                const pressed = Boolean(pad?.buttons?.[0]?.pressed);
+                const wasPressed = this.gamepadPressed.get(index);
+                this.gamepadPressed.set(index, pressed);
+                if (wasPressed === undefined) continue;
+                if (pressed && !wasPressed) {
+                    this.activateStart();
+                    break;
+                }
+            }
             if (this.isVisible) this.gamepadFrame = requestAnimationFrame(this.pollGamepad);
         };
         for (const option of this.modal?.querySelectorAll('[data-charter]') ?? []) {
@@ -116,19 +125,27 @@ export class WelcomeModal {
         this.onStart(chosen);
     }
 
-    readGamepad() {
+    readGamepads() {
         try {
             const pads = navigator.getGamepads?.() ?? [];
-            return [...pads].find((pad) => pad?.connected && pad.buttons?.length > 0);
+            return [...pads].filter((pad) => pad?.connected && pad.buttons?.length > 0);
         } catch {
-            return null;
+            return [];
         }
     }
 
+    // Gamepad.index is the stable id; fall back to the slot if a mock omits it.
+    // Never treat a missing pad as a release for a connected one.
+    gamepadIndex(pad, slot) {
+        const index = pad.index;
+        return Number.isInteger(index) && index >= 0 ? `pad-${index}` : `slot-${slot}`;
+    }
+
     // Restart on every opening: a held A from the previous session must be
-    // released before it can launch again.
+    // released before it can launch again. State starts empty so the first
+    // poll only records each pad's current state.
     startGamepadPolling() {
-        this.gamepadPressed = true;
+        this.gamepadPressed.clear();
         if (this.gamepadFrame === null) {
             this.gamepadFrame = requestAnimationFrame(this.pollGamepad);
         }
@@ -139,7 +156,7 @@ export class WelcomeModal {
             cancelAnimationFrame(this.gamepadFrame);
             this.gamepadFrame = null;
         }
-        this.gamepadPressed = false;
+        this.gamepadPressed.clear();
     }
 
     selectCharter(id) {

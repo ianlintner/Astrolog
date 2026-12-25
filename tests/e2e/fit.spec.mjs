@@ -65,12 +65,50 @@ async function readSystemPanel(page, viewport) {
         await expect(page.locator('#drawer-toggle')).toHaveAttribute('aria-expanded', 'true');
     }
     const panel = page.locator('#ui-panel');
+    // Scroll the h2 AND the population line into the panel's visible box:
+    // on the phone drawer the sticky handle covers the top of the panel.
     await panel.evaluate((el) => {
         const target = document.querySelector('#ui-panel > h2');
-        const delta = target.getBoundingClientRect().top - el.getBoundingClientRect().top;
-        el.scrollTop += delta - 4;
+        const handle = document.querySelector('#drawer-handle');
+        const cover = handle && getComputedStyle(handle).display !== 'none' ? handle : null;
+        const topLimit = cover
+            ? cover.getBoundingClientRect().bottom
+            : el.getBoundingClientRect().top;
+        const delta = target.getBoundingClientRect().top - topLimit - 4;
+        el.scrollTop += delta;
     });
     await expect(page.locator('#selected-system')).toContainText('Population:');
+    // The text assertion is only meaningful if the heading and Population line
+    // are really in view, clear of the sticky drawer handle. The rest of the
+    // system details may extend below the fold and be reached by scrolling.
+    const visible = await page.evaluate(() => {
+        const el = document.querySelector('#ui-panel');
+        const handle = document.querySelector('#drawer-handle');
+        const cover = handle && getComputedStyle(handle).display !== 'none' ? handle : null;
+        const top = cover ? cover.getBoundingClientRect().bottom : el.getBoundingClientRect().top;
+        const stats = [...document.querySelectorAll('#selected-system .stat-label')];
+        const pop = stats.find((s) => s.textContent.includes('Population:'));
+        const r = pop.getBoundingClientRect();
+        const h = document.querySelector('#ui-panel > h2').getBoundingClientRect();
+        return {
+            h2Top: h.top,
+            popTop: r.top,
+            popBottom: r.bottom,
+            limit: top,
+            panelBottom: el.getBoundingClientRect().bottom,
+        };
+    });
+    expect(
+        visible.h2Top,
+        `Selected System heading behind handle: ${JSON.stringify(visible)}`
+    ).toBeGreaterThanOrEqual(visible.limit - 1);
+    expect(
+        visible.popTop,
+        `Population hidden behind panel handle: ${JSON.stringify(visible)}`
+    ).toBeGreaterThanOrEqual(visible.limit - 1);
+    expect(visible.popBottom, `Population clipped: ${JSON.stringify(visible)}`).toBeLessThanOrEqual(
+        visible.panelBottom + 1
+    );
     const state = await panel.evaluate((el) => ({
         scrollTop: el.scrollTop,
         scrollHeight: el.scrollHeight,
@@ -133,12 +171,16 @@ test('AS-FIT: short-frame copy reflects the media query at 600x421', async ({ pa
     await boot(page, { width: 600, height: 421 });
     const state = await page.evaluate(() => ({
         lockup: getComputedStyle(document.querySelector('.title-lockup')).display,
+        logo: getComputedStyle(document.querySelector('.title-emblem')).display,
+        name: document.querySelector('#welcome-modal h2').textContent.trim(),
         verbose: getComputedStyle(document.querySelector('.title-tagline')).display,
         cards: [...document.querySelectorAll('#charter-options .charter-option')].map((el) =>
             el.getBoundingClientRect()
         ),
     }));
-    expect(state.lockup).toBe('none');
+    expect(state.lockup).not.toBe('none');
+    expect(state.logo).not.toBe('none');
+    expect(state.name).toBe('ASTROLOG');
     expect(state.verbose).toBe('none');
     expect(Math.abs(state.cards[0].top - state.cards[1].top)).toBeLessThan(2);
     await assertLaunchVisible(page, { width: 600, height: 421 });
@@ -154,14 +196,29 @@ test('AS-FIT: Enter with body focus launches the selected charter', async ({ pag
     expect(await page.evaluate(() => window.__astrolog.charter.charterId)).toBe('express');
 });
 
-test('AS-FIT: Enter on a focused charter card selects and launches in one press', async ({
+test('AS-FIT: Enter on a focused card selects it but launches the selected charter', async ({
     page,
 }) => {
     await boot(page, SIZES[4]);
     await page.locator('[data-charter="express"]').focus();
     await page.keyboard.press('Enter');
+    await expect(page.locator('#welcome-modal')).toBeVisible();
+    await expect(page.locator('[data-charter="express"]')).toHaveAttribute('aria-pressed', 'true');
+    expect(await page.evaluate(() => window.__astrolog.charter.charterId)).toBe('standard');
+    // Focus the launch button itself: its native click launches the selection.
+    await page.locator('#welcome-start').focus();
+    await page.keyboard.press('Enter');
     await expect(page.locator('#welcome-modal')).toBeHidden();
     expect(await page.evaluate(() => window.__astrolog.charter.charterId)).toBe('express');
+});
+
+test('AS-FIT: modified Enter does not launch with body focus', async ({ page }) => {
+    await boot(page, SIZES[4]);
+    await page.locator('body').click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press('Control+Enter');
+    await expect(page.locator('#welcome-modal')).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#welcome-modal')).toBeHidden();
 });
 
 test('AS-FIT: Enter does not close Help', async ({ page }) => {
@@ -177,14 +234,17 @@ test('AS-FIT: Enter does not close Help', async ({ page }) => {
 
 const mockGamepad = (page, initialPressed = false) =>
     page.addInitScript((pressed) => {
-        window.__asFitPad = { connected: true, buttons: [{ pressed }] };
-        navigator.getGamepads = () => [window.__asFitPad];
+        window.__asFitPads = [{ index: 0, connected: true, buttons: [{ pressed }] }];
+        navigator.getGamepads = () => window.__asFitPads;
     }, initialPressed);
 
-const setPad = (page, pressed) =>
-    page.evaluate((value) => {
-        window.__asFitPad.buttons[0].pressed = value;
-    }, pressed);
+const setPad = (page, pressed, index = 0) =>
+    page.evaluate(
+        ({ value, idx }) => {
+            window.__asFitPads[idx].buttons[0].pressed = value;
+        },
+        { value: pressed, idx: index }
+    );
 
 test('AS-FIT: gamepad A requires a fresh press, then launches', async ({ page }) => {
     await mockGamepad(page, true);
@@ -205,7 +265,7 @@ test('AS-FIT: gamepad polling stops when the modal closes', async ({ page }) => 
     await page.locator('#welcome-start').click();
     await expect(page.locator('#welcome-modal')).toBeHidden();
     expect(await page.evaluate(() => window.__astrolog.welcome.gamepadFrame)).toBeNull();
-    expect(await page.evaluate(() => window.__astrolog.welcome.gamepadPressed)).toBe(false);
+    expect(await page.evaluate(() => window.__astrolog.welcome.gamepadPressed.size)).toBe(0);
     // No further polling means a later press cannot trigger anything.
     await setPad(page, true);
     await page.waitForTimeout(120);
@@ -225,6 +285,60 @@ test('AS-FIT: gamepad A in Help closes Help without restarting the charter', asy
     await setPad(page, true);
     await expect(page.locator('#welcome-modal')).toBeHidden();
     expect(await page.evaluate(() => window.__astrolog.charter.charterId)).toBe(charter);
+});
+
+test('AS-FIT: an absent controller is not a release for another controller', async ({ page }) => {
+    await mockGamepad(page, true);
+    await page.addInitScript(() => {
+        window.__asFitPads[0].index = 1;
+    });
+    await boot(page, SIZES[4]);
+    await page.waitForTimeout(80);
+    // Pad index 1 leaves getGamepads while A stays held. When it returns at a
+    // different slot, its stable index must not look like a fresh controller.
+    await page.evaluate(() => {
+        window.__asFitPads = [null, window.__asFitPads[0]];
+    });
+    await page.waitForTimeout(80);
+    await page.evaluate(() => {
+        window.__asFitPads = window.__asFitPads.filter(Boolean);
+    });
+    await page.waitForTimeout(80);
+    await expect(page.locator('#welcome-modal')).toBeVisible();
+    await setPad(page, false);
+    await page.waitForTimeout(80);
+    await setPad(page, true);
+    await expect(page.locator('#welcome-modal')).toBeHidden();
+});
+
+test('AS-FIT: a fresh press on the second controller launches', async ({ page }) => {
+    await mockGamepad(page, false);
+    await boot(page, SIZES[4]);
+    await page.evaluate(() => {
+        window.__asFitPads.push({ index: 1, connected: true, buttons: [{ pressed: false }] });
+    });
+    await page.waitForTimeout(80);
+    await setPad(page, true, 1);
+    await expect(page.locator('#welcome-modal')).toBeHidden();
+});
+
+test('AS-FIT: a controller first reported with A held cannot launch or close Help', async ({
+    page,
+}) => {
+    await mockGamepad(page);
+    await boot(page, SIZES[4]);
+    await page.locator('#welcome-start').click();
+    await page.locator('#help-button').click();
+    await expect(page.locator('#welcome-start')).toHaveText(/CLOSE HELP/);
+    await page.evaluate(() => {
+        window.__asFitPads.push({ index: 1, connected: true, buttons: [{ pressed: true }] });
+    });
+    await page.waitForTimeout(120);
+    await expect(page.locator('#welcome-modal')).toBeVisible();
+    await setPad(page, false, 1);
+    await page.waitForTimeout(80);
+    await setPad(page, true, 1);
+    await expect(page.locator('#welcome-modal')).toBeHidden();
 });
 
 const assertTextFloor = (page) =>
@@ -265,3 +379,40 @@ test('AS-FIT: 12px text floor and 44px launch target in short and tall frames', 
     card = await page.locator('[data-charter="standard"]').boundingBox();
     expect(card.height).toBeGreaterThanOrEqual(44);
 });
+
+const PANEL_CONTROLS = [
+    '#onboarding-checklist-summary',
+    '#btn-plan-from',
+    '#btn-buy-depot',
+    '#btn-buy-exclusive',
+    '#route-from',
+    '#exclusive-route',
+    '#section-actions > summary',
+];
+
+// Touch frames: emulated phones and short landscape windows. The 1366x768
+// desktop frame uses a mouse pointer and keeps its original compact panel.
+for (const viewport of SIZES.filter((v) => v.height <= 700 || v.width <= 600)) {
+    test(`AS-FIT: panel controls are 44px at ${viewport.width}x${viewport.height}`, async ({
+        page,
+    }) => {
+        await boot(page, viewport);
+        await page.locator('#welcome-start').click();
+        if (viewport.width <= 600) await page.locator('#drawer-toggle').click();
+        const bad = await page.evaluate((sels) => {
+            const out = [];
+            for (const sel of sels) {
+                const el = document.querySelector(sel);
+                if (!el || getComputedStyle(el).display === 'none') continue;
+                const r = el.getBoundingClientRect();
+                const px = parseFloat(getComputedStyle(el).fontSize);
+                if (r.height < 44 || px < 12) out.push(`${sel}: ${Math.round(r.height)}px/${px}px`);
+            }
+            return out;
+        }, PANEL_CONTROLS);
+        expect(
+            bad,
+            `small panel controls at ${viewport.width}x${viewport.height}: ${bad.join('; ')}`
+        ).toEqual([]);
+    });
+}

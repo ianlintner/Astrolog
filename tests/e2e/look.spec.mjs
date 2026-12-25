@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { shot } from './shots.mjs';
+import { comparePng } from './png-diff.mjs';
 
 const URL = '/astrolog/?seed=42&test=1';
 
@@ -63,6 +64,12 @@ test('title view: Astrolog branding, readable type and no horizontal overflow', 
     expect(scrollWidth).toBeLessThanOrEqual(1280);
 
     await shot(page, 'look-title-1280.png');
+    const diff1280 = await comparePng(
+        page,
+        'docs/screenshots/look-title-1280.png',
+        await page.screenshot({ animations: 'disabled' })
+    );
+    expect(diff1280, '1280px title must not regress visually').toBeLessThan(0.02);
     expect(errors, `page/console errors: ${errors.join('; ')}`).toEqual([]);
 });
 
@@ -109,4 +116,10 @@ test('title view at 390x844: branding fits and credit values stay on one line', 
     expect(new Set(layout.tops).size, `target wrapped: ${JSON.stringify(layout)}`).toBe(1);
 
     await shot(page, 'look-title-390.png');
+    const diff390 = await comparePng(
+        page,
+        'docs/screenshots/look-title-390.png',
+        await page.screenshot({ animations: 'disabled' })
+    );
+    expect(diff390, '390px title must not regress visually').toBeLessThan(0.02);
 });
