@@ -29,6 +29,15 @@ for (const viewport of [
         if (viewport.width <= 600) {
             await page.locator('#drawer-toggle').click();
             await expect(page.locator('#drawer-toggle')).toHaveAttribute('aria-expanded', 'true');
+            // The drawer animates its height (0.18s ease-out): wait until it
+            // settles before measuring the expanded geometry.
+            await page.waitForFunction(() => {
+                const el = document.querySelector('#ui-panel');
+                const h = el.getBoundingClientRect().height;
+                const prev = window.__asFitLastPanelHeight;
+                window.__asFitLastPanelHeight = h;
+                return prev !== undefined && Math.abs(prev - h) < 0.5;
+            });
         }
         await expect
             .poll(() => page.locator('#ui-panel').evaluate((el) => getComputedStyle(el).overflowY))

@@ -69,25 +69,35 @@ async function readSystemPanel(page, viewport) {
     if (phone) {
         await page.locator('#drawer-toggle').click();
         await expect(page.locator('#drawer-toggle')).toHaveAttribute('aria-expanded', 'true');
+        // The drawer animates its height (0.18s ease-out). Measuring or
+        // scrolling mid-transition sees a much shorter panel than the player
+        // gets, so wait until the panel height has settled.
+        await page.waitForFunction(() => {
+            const el = document.querySelector('#ui-panel');
+            const h = el.getBoundingClientRect().height;
+            const prev = window.__asFitLastPanelHeight;
+            window.__asFitLastPanelHeight = h;
+            return prev !== undefined && Math.abs(prev - h) < 0.5;
+        });
     }
     const panel = page.locator('#ui-panel');
-    const metrics = await page.evaluate(() => {
-        const el = document.querySelector('#ui-panel');
-        const handle = document.querySelector('#drawer-handle');
-        const cover = handle && getComputedStyle(handle).display !== 'none' ? handle : null;
-        return {
-            panelTop: el.getBoundingClientRect().top,
-            limit: cover ? cover.getBoundingClientRect().bottom : el.getBoundingClientRect().top,
-            panelBottom: el.getBoundingClientRect().bottom,
-            vh: window.innerHeight,
-        };
-    });
-    // Scroll so the heading would sit just under the visible top edge.
-    await panel.evaluate((el, limit) => {
-        const target = el.querySelector(':scope > h2');
-        const delta = target.getBoundingClientRect().top - limit - 4;
-        el.scrollTop = Math.max(0, el.scrollTop + delta);
-    }, metrics.limit);
+    // Scroll the heading to the top of the visible slice, re-measuring after
+    // any layout settle, and stop once the heading can go no higher.
+    for (let pass = 0; pass < 3; pass += 1) {
+        const moved = await panel.evaluate((el) => {
+            const handle = document.querySelector('#drawer-handle');
+            const cover = handle && getComputedStyle(handle).display !== 'none' ? handle : null;
+            const limit = cover
+                ? cover.getBoundingClientRect().bottom
+                : el.getBoundingClientRect().top;
+            const target = el.querySelector(':scope > h2');
+            const before = el.scrollTop;
+            const delta = target.getBoundingClientRect().top - limit - 4;
+            el.scrollTop = Math.max(0, el.scrollTop + delta);
+            return el.scrollTop - before;
+        });
+        if (Math.abs(moved) < 1) break;
+    }
     await expect(page.locator('#selected-system')).toContainText('Population:');
     const visible = await page.evaluate(() => {
         const el = document.querySelector('#ui-panel');
