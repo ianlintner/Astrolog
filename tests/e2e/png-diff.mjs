@@ -14,8 +14,15 @@ export async function comparePng(page, baselinePath, actual) {
             const load = (data) =>
                 new Promise((ok, fail) => {
                     const img = new Image();
-                    img.onload = () => ok(img);
-                    img.onerror = fail;
+                    const timer = setTimeout(() => fail(new Error('PNG decode timed out')), 5000);
+                    img.onload = () => {
+                        clearTimeout(timer);
+                        ok(img);
+                    };
+                    img.onerror = () => {
+                        clearTimeout(timer);
+                        fail(new Error('PNG decode failed'));
+                    };
                     img.src = data;
                 });
             const [im1, im2] = await Promise.all([load(a), load(b)]);

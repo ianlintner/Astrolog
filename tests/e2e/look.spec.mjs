@@ -82,6 +82,10 @@ test('title view at 390x844: branding fits and credit values stay on one line', 
         () => window.__astrolog?.starSystemManager?.starSystems?.length === 100
     );
     await expect(page.locator('#welcome-modal')).toBeVisible();
+    // The committed 390px baseline was captured with the full lockup; assert
+    // that state before comparing, so a stale/altered render cannot pass.
+    await expect(page.locator('#welcome-modal .title-emblem')).toBeVisible();
+    await expect(page.locator('#welcome-modal .modal-subtitle')).toBeVisible();
 
     const layout = await page.evaluate(() => {
         const modal = document.querySelector('#welcome-modal .modal-content');

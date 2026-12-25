@@ -59,8 +59,11 @@ export class WelcomeModal {
                 return;
             }
             // AS-FIT: Enter launches the *selected* charter from the first-run
-            // window only. A focused card keeps its native button behaviour
-            // (select on Enter); it must never launch some other charter.
+            // window regardless of which control has focus (including a charter
+            // card reached by Tab). preventDefault suppresses the card's native
+            // Enter click so it cannot silently change the selection. Keyboard
+            // users pick a different charter with Space (the card's native
+            // button activation) and then launch with Enter.
             // Modified Enter (Ctrl/Cmd/Alt/Shift) is not a launch shortcut.
             if (
                 event.key !== 'Enter' ||
@@ -72,8 +75,6 @@ export class WelcomeModal {
                 event.shiftKey
             )
                 return;
-            const active = document.activeElement;
-            if (active && active !== document.body && active !== document.documentElement) return;
             event.preventDefault();
             this.activateStart();
         });
@@ -83,14 +84,15 @@ export class WelcomeModal {
         // an absent controller is not a release for the others, and a pad
         // first seen with A already held cannot launch on the opening frame.
         this.gamepadPressed = new Map();
+        this.gamepadIds = new WeakMap();
+        this.nextGamepadId = 0;
         this.gamepadFrame = null;
         this.pollGamepad = () => {
             this.gamepadFrame = null;
             if (!this.isVisible) return;
             const pads = this.readGamepads();
-            for (let slot = 0; slot < pads.length; slot += 1) {
-                const pad = pads[slot];
-                const index = this.gamepadIndex(pad, slot);
+            for (const pad of pads) {
+                const index = this.gamepadIndex(pad);
                 const pressed = Boolean(pad?.buttons?.[0]?.pressed);
                 const wasPressed = this.gamepadPressed.get(index);
                 this.gamepadPressed.set(index, pressed);
@@ -134,11 +136,18 @@ export class WelcomeModal {
         }
     }
 
-    // Gamepad.index is the stable id; fall back to the slot if a mock omits it.
-    // Never treat a missing pad as a release for a connected one.
-    gamepadIndex(pad, slot) {
+    // Gamepad.index is the stable id. Pads without one (older browsers/mocks)
+    // get a per-object id, so a pad landing in a reused slot can never inherit
+    // another controller's pressed edge.
+    gamepadIndex(pad) {
         const index = pad.index;
-        return Number.isInteger(index) && index >= 0 ? `pad-${index}` : `slot-${slot}`;
+        if (Number.isInteger(index) && index >= 0) return `pad-${index}`;
+        let id = this.gamepadIds.get(pad);
+        if (id === undefined) {
+            id = `anonymous-${this.nextGamepadId++}`;
+            this.gamepadIds.set(pad, id);
+        }
+        return id;
     }
 
     // Restart on every opening: a held A from the previous session must be

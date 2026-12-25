@@ -196,17 +196,26 @@ test('AS-FIT: Enter with body focus launches the selected charter', async ({ pag
     expect(await page.evaluate(() => window.__astrolog.charter.charterId)).toBe('express');
 });
 
-test('AS-FIT: Enter on a focused card selects it but launches the selected charter', async ({
-    page,
-}) => {
+test('AS-FIT: Enter launches the selected charter from a focused card', async ({ page }) => {
     await boot(page, SIZES[4]);
     await page.locator('[data-charter="express"]').focus();
     await page.keyboard.press('Enter');
-    await expect(page.locator('#welcome-modal')).toBeVisible();
-    await expect(page.locator('[data-charter="express"]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#welcome-modal')).toBeHidden();
     expect(await page.evaluate(() => window.__astrolog.charter.charterId)).toBe('standard');
-    // Focus the launch button itself: its native click launches the selection.
-    await page.locator('#welcome-start').focus();
+});
+
+test('AS-FIT: keyboard-only user can Space-select then Enter-launch a card', async ({ page }) => {
+    await boot(page, SIZES[4]);
+    // First Tab lands on the standard card; second Tab on Express.
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    const focused = await page.evaluate(() => document.activeElement?.dataset?.charter);
+    expect(focused, `expected Express card to own focus, got ${focused}`).toBe('express');
+    // Space is the card's native button activation: it selects only.
+    await page.keyboard.press('Space');
+    await expect(page.locator('[data-charter="express"]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#welcome-modal')).toBeVisible();
+    // Enter launches the now-selected charter from the same focused card.
     await page.keyboard.press('Enter');
     await expect(page.locator('#welcome-modal')).toBeHidden();
     expect(await page.evaluate(() => window.__astrolog.charter.charterId)).toBe('express');
@@ -241,7 +250,8 @@ const mockGamepad = (page, initialPressed = false) =>
 const setPad = (page, pressed, index = 0) =>
     page.evaluate(
         ({ value, idx }) => {
-            window.__asFitPads[idx].buttons[0].pressed = value;
+            const pad = window.__asFitPads.find((p) => p?.index === idx) ?? window.__asFitPads[idx];
+            pad.buttons[0].pressed = value;
         },
         { value: pressed, idx: index }
     );
@@ -308,6 +318,29 @@ test('AS-FIT: an absent controller is not a release for another controller', asy
     await setPad(page, false);
     await page.waitForTimeout(80);
     await setPad(page, true);
+    await expect(page.locator('#welcome-modal')).toBeHidden();
+});
+
+test('AS-FIT: anonymous pads do not inherit edge state when slots are reused', async ({ page }) => {
+    await page.addInitScript(() => {
+        // Controller objects without `index`: only object identity is stable.
+        window.__asFitPads = [{ connected: true, buttons: [{ pressed: true }] }];
+        navigator.getGamepads = () => window.__asFitPads;
+    });
+    await boot(page, SIZES[4]);
+    await page.waitForTimeout(120);
+    await page.evaluate(() => {
+        window.__asFitPads = [{ connected: true, buttons: [{ pressed: true }] }];
+    });
+    await page.waitForTimeout(120);
+    await expect(page.locator('#welcome-modal')).toBeVisible();
+    await page.evaluate(() => {
+        window.__asFitPads[0].buttons[0].pressed = false;
+    });
+    await page.waitForTimeout(80);
+    await page.evaluate(() => {
+        window.__asFitPads[0].buttons[0].pressed = true;
+    });
     await expect(page.locator('#welcome-modal')).toBeHidden();
 });
 
@@ -400,12 +433,25 @@ for (const viewport of SIZES.filter((v) => v.height <= 700 || v.width <= 600)) {
         await page.locator('#welcome-start').click();
         if (viewport.width <= 600) await page.locator('#drawer-toggle').click();
         const bad = await page.evaluate((sels) => {
+            // Collapsed <details> must not silently exempt a control from the
+            // floor: open every section before measuring.
+            for (const details of document.querySelectorAll('#ui-panel details')) {
+                details.open = true;
+            }
             const out = [];
             for (const sel of sels) {
                 const el = document.querySelector(sel);
-                if (!el || getComputedStyle(el).display === 'none') continue;
+                if (!el) {
+                    out.push(`${sel}: missing`);
+                    continue;
+                }
+                const style = getComputedStyle(el);
+                if (style.display === 'none' || style.visibility === 'hidden') {
+                    out.push(`${sel}: hidden`);
+                    continue;
+                }
                 const r = el.getBoundingClientRect();
-                const px = parseFloat(getComputedStyle(el).fontSize);
+                const px = parseFloat(style.fontSize);
                 if (r.height < 44 || px < 12) out.push(`${sel}: ${Math.round(r.height)}px/${px}px`);
             }
             return out;
