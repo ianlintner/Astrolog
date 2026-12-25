@@ -57,6 +57,9 @@ body {
     display: flex;
     width: 100vw;
     height: 100vh;
+    /* AS-FIT: dynamic viewport so mobile browser chrome does not push the
+       side panel's bottom below the visible frame in landscape. */
+    height: 100dvh;
 }
 
 #canvas-container {
@@ -1495,6 +1498,7 @@ button:active {
     }
 }
 
+
 /* AS-FIT: the welcome window is a flex column with a pinned footer. Only the
    copy above it scrolls, so Launch Charter is reachable in every frame. */
 #welcome-modal .modal-content {
@@ -1526,9 +1530,10 @@ button:active {
     min-height: 46px;
 }
 
-/* Short frames: shrink the logo, drop repeated copy and keep the two charter
-   cards side by side (even on a narrow phone). The logo itself — emblem and
-   game name — stays visible; only its repeated subtitle/verbose copy goes. */
+/* Short frames: shrink the logo lockup, drop repeated copy and keep the two
+   charter cards side by side (even on a narrow phone). The logo itself —
+   emblem and game name — stays visible; only its repeated subtitle/verbose
+   copy goes. */
 @media (max-height: 700px) {
     #welcome-modal .modal-content {
         padding: var(--space-2) var(--space-3);
@@ -1601,8 +1606,9 @@ button:active {
 }
 
 /* AS-FIT: in short or phone frames every panel control is finger-sized,
-   including selects and section summaries. These rules are not phone-only:
-   short desktop landscape windows need the same floor. */
+   including selects, section summaries and the onboarding summary. These
+   rules are not phone-only: short desktop landscape windows need the same
+   floor. */
 @media (max-height: 700px), (max-width: 600px) {
     #ui-panel button,
     #ui-panel select,
@@ -1616,20 +1622,40 @@ button:active {
         font-size: var(--font-xs);
     }
 
+    #ui-panel #onboarding-checklist-summary,
     #ui-panel #onboarding-dismiss,
     #ui-panel .action-buttons button,
     #ui-panel .tier-option,
     #ui-panel .best-trade-plan {
+        box-sizing: border-box;
+        padding: var(--space-2);
+        font-size: var(--font-xs);
+    }
+
+    /* Selects keep their own inner padding for the dropdown arrow; the floor
+       is the height, so give the box room without clipping the arrow. */
+    #ui-panel select {
         padding: var(--space-2);
     }
 }
 
-/* In short landscape windows the expanded phone drawer must scroll internally
-   rather than clip the system panel. */
+/* Short *desktop* frames: trim the panel's outer padding so more of the
+   selected-system block is visible above the fold. The phone drawer owns its
+   own padding (the sticky handle sits flush at the top of the 56px peek). */
+@media (max-height: 700px) and (min-width: 601px) {
+    #ui-panel {
+        padding: var(--space-1) var(--space-2);
+    }
+}
+
+/* In short landscape windows the phone drawer scrolls internally: the whole
+   panel, handle included, stays inside the visible frame under mobile browser
+   chrome instead of inheriting a taller layout viewport. */
 @media (max-height: 420px) and (max-width: 600px) {
     #ui-panel.drawer-expanded {
         max-height: calc(100dvh - 88px);
         height: calc(100dvh - 88px);
         overflow-y: auto;
+        overscroll-behavior: contain;
     }
 }

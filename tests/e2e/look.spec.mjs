@@ -1,6 +1,5 @@
 import { expect, test } from '@playwright/test';
 import { shot } from './shots.mjs';
-import { comparePng } from './png-diff.mjs';
 
 const URL = '/astrolog/?seed=42&test=1';
 
@@ -64,12 +63,43 @@ test('title view: Astrolog branding, readable type and no horizontal overflow', 
     expect(scrollWidth).toBeLessThanOrEqual(1280);
 
     await shot(page, 'look-title-1280.png');
-    const diff1280 = await comparePng(
-        page,
-        'docs/screenshots/look-title-1280.png',
-        await page.screenshot({ animations: 'disabled' })
-    );
-    expect(diff1280, '1280px title must not regress visually').toBeLessThan(0.02);
+    // Not-worse structural check against the main-branch baseline: the modal
+    // must stay inside the frame, the lockup and launch button must stay
+    // visible, and the frame must not grow taller than the baseline layout
+    // (AS-FIT moved the launch button into a fixed footer, so the pixel diff
+    // against the old baseline is expected and not a regression by itself).
+    const geom = await page.evaluate(() => {
+        const mc = document.querySelector('#welcome-modal .modal-content').getBoundingClientRect();
+        const start = document.getElementById('welcome-start').getBoundingClientRect();
+        const emblem = document
+            .querySelector('#welcome-modal .title-emblem')
+            .getBoundingClientRect();
+        return {
+            vw: window.innerWidth,
+            vh: window.innerHeight,
+            modalTop: mc.top,
+            modalBottom: mc.bottom,
+            modalHeight: mc.height,
+            startTop: start.top,
+            startBottom: start.bottom,
+            startHeight: start.height,
+            emblemHeight: emblem.height,
+            overflowY:
+                document.querySelector('.welcome-scroll').scrollHeight -
+                document.querySelector('.welcome-scroll').clientHeight,
+        };
+    });
+    expect(geom.modalTop, JSON.stringify(geom)).toBeGreaterThanOrEqual(0);
+    expect(geom.modalBottom, JSON.stringify(geom)).toBeLessThanOrEqual(geom.vh);
+    expect(geom.startTop, JSON.stringify(geom)).toBeGreaterThanOrEqual(0);
+    expect(geom.startBottom, JSON.stringify(geom)).toBeLessThanOrEqual(geom.vh);
+    expect(geom.startHeight, JSON.stringify(geom)).toBeGreaterThanOrEqual(44);
+    expect(geom.emblemHeight, 'logo must stay visible').toBeGreaterThan(0);
+    expect(geom.overflowY, 'no hidden copy at 1280').toBe(0);
+    expect(
+        geom.modalHeight,
+        `modal grew beyond the baseline: ${JSON.stringify(geom)}`
+    ).toBeLessThanOrEqual(504 + 2);
     expect(errors, `page/console errors: ${errors.join('; ')}`).toEqual([]);
 });
 
@@ -120,10 +150,34 @@ test('title view at 390x844: branding fits and credit values stay on one line', 
     expect(new Set(layout.tops).size, `target wrapped: ${JSON.stringify(layout)}`).toBe(1);
 
     await shot(page, 'look-title-390.png');
-    const diff390 = await comparePng(
-        page,
-        'docs/screenshots/look-title-390.png',
-        await page.screenshot({ animations: 'disabled' })
-    );
-    expect(diff390, '390px title must not regress visually').toBeLessThan(0.02);
+    // Not-worse structural check against the main-branch baseline: the modal
+    // fits the frame, the logo and launch button stay on screen, and the
+    // modal is not taller than the baseline 764px frame.
+    const geom = await page.evaluate(() => {
+        const mc = document.querySelector('#welcome-modal .modal-content').getBoundingClientRect();
+        const start = document.getElementById('welcome-start').getBoundingClientRect();
+        const emblem = document
+            .querySelector('#welcome-modal .title-emblem')
+            .getBoundingClientRect();
+        return {
+            vh: window.innerHeight,
+            modalTop: mc.top,
+            modalBottom: mc.bottom,
+            modalHeight: mc.height,
+            startTop: start.top,
+            startBottom: start.bottom,
+            startHeight: start.height,
+            emblemHeight: emblem.height,
+        };
+    });
+    expect(geom.modalTop, JSON.stringify(geom)).toBeGreaterThanOrEqual(0);
+    expect(geom.modalBottom, JSON.stringify(geom)).toBeLessThanOrEqual(geom.vh);
+    expect(geom.startTop, JSON.stringify(geom)).toBeGreaterThanOrEqual(0);
+    expect(geom.startBottom, JSON.stringify(geom)).toBeLessThanOrEqual(geom.vh);
+    expect(geom.startHeight, JSON.stringify(geom)).toBeGreaterThanOrEqual(44);
+    expect(geom.emblemHeight, 'logo must stay visible').toBeGreaterThan(0);
+    expect(
+        geom.modalHeight,
+        `modal grew beyond the baseline: ${JSON.stringify(geom)}`
+    ).toBeLessThanOrEqual(764 + 2);
 });

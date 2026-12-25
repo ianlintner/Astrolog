@@ -58,12 +58,29 @@ for (const viewport of [
         await page.locator('#ui-panel').evaluate((el) => {
             el.scrollTop = el.scrollHeight;
         });
+        const scrolled = await page.locator('#ui-panel').evaluate((el) => ({
+            scrollTop: el.scrollTop,
+            maxScroll: el.scrollHeight - el.clientHeight,
+        }));
+        expect(scrolled.scrollTop, `panel did not scroll at ${name}`).toBeGreaterThan(0);
+        expect(scrolled.scrollTop).toBeGreaterThanOrEqual(scrolled.maxScroll - 1);
         const reset = await page.locator('#btn-reset-game').boundingBox();
         expect(
             reset.y,
             `reset button must be in view after scrolling at ${name}`
         ).toBeGreaterThanOrEqual(-0.5);
         expect(reset.y + reset.height).toBeLessThanOrEqual(viewport.height + 0.5);
+        // ...and inside the panel's visible slice, not merely inside the viewport.
+        const resetInPanel = await page.evaluate(() => {
+            const el = document.querySelector('#ui-panel');
+            const p = el.getBoundingClientRect();
+            const r = document.querySelector('#btn-reset-game').getBoundingClientRect();
+            return { top: p.top, bottom: p.bottom, rTop: r.top, rBottom: r.bottom };
+        });
+        expect(resetInPanel.rTop).toBeGreaterThanOrEqual(Math.max(resetInPanel.top, 0) - 1);
+        expect(resetInPanel.rBottom).toBeLessThanOrEqual(
+            Math.min(resetInPanel.bottom, viewport.height) + 1
+        );
         await expect(page.locator('#btn-reset-game')).toBeVisible();
         expect(
             await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)

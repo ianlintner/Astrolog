@@ -59,12 +59,13 @@ export class WelcomeModal {
                 return;
             }
             // AS-FIT: Enter launches the *selected* charter from the first-run
-            // window regardless of which control has focus (including a charter
-            // card reached by Tab). preventDefault suppresses the card's native
-            // Enter click so it cannot silently change the selection. Keyboard
-            // users pick a different charter with Space (the card's native
-            // button activation) and then launch with Enter.
-            // Modified Enter (Ctrl/Cmd/Alt/Shift) is not a launch shortcut.
+            // window no matter which control has focus — a charter card that
+            // merely owns focus must neither launch itself nor change the
+            // selection. preventDefault suppresses the card's native Enter
+            // click; keyboard users pick a different charter with Space (the
+            // card's native button activation) and then launch with Enter.
+            // Modified Enter (Ctrl/Cmd/Alt/Shift) and auto-repeat are never
+            // launch shortcuts, and Help is closed with Escape or its button.
             if (
                 event.key !== 'Enter' ||
                 event.repeat ||
@@ -80,9 +81,10 @@ export class WelcomeModal {
         });
         // AS-FIT: gamepad A (button 0) launches during the first-run window.
         // Polling starts with show()/showHelp() and stops on hide(), so no rAF
-        // loop survives the modal. Each controller gets its own press edge:
-        // an absent controller is not a release for the others, and a pad
-        // first seen with A already held cannot launch on the opening frame.
+        // loop survives the modal. Each controller keeps its own press edge:
+        // an absent controller is not a release for the others, and a controller
+        // first seen with A already held cannot launch or close Help until it
+        // has been released and pressed again.
         this.gamepadPressed = new Map();
         this.gamepadIds = new WeakMap();
         this.nextGamepadId = 0;
@@ -90,17 +92,23 @@ export class WelcomeModal {
         this.pollGamepad = () => {
             this.gamepadFrame = null;
             if (!this.isVisible) return;
-            const pads = this.readGamepads();
-            for (const pad of pads) {
-                const index = this.gamepadIndex(pad);
+            const pressedIds = new Set();
+            for (const pad of this.readGamepads()) {
+                const id = this.gamepadIndex(pad);
+                pressedIds.add(id);
                 const pressed = Boolean(pad?.buttons?.[0]?.pressed);
-                const wasPressed = this.gamepadPressed.get(index);
-                this.gamepadPressed.set(index, pressed);
+                const wasPressed = this.gamepadPressed.get(id);
+                this.gamepadPressed.set(id, pressed);
                 if (wasPressed === undefined) continue;
                 if (pressed && !wasPressed) {
                     this.activateStart();
                     break;
                 }
+            }
+            // Forget controllers that are gone. If they come back still holding
+            // A, they are treated as new and must release before launching.
+            for (const id of [...this.gamepadPressed.keys()]) {
+                if (!pressedIds.has(id)) this.gamepadPressed.delete(id);
             }
             if (this.isVisible) this.gamepadFrame = requestAnimationFrame(this.pollGamepad);
         };

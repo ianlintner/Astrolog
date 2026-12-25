@@ -58,6 +58,12 @@ async function assertLaunchVisible(page, viewport) {
     ).toBeLessThan(2);
 }
 
+// Scroll the panel so that the "Selected System" heading and its first stats
+// sit in the panel's visible slice (clear of the sticky phone drawer handle).
+// The panel's own scrollTop can only move within its real scroll range, so at
+// very short heights the heading may not be able to reach the top edge: the
+// assertion below uses what is genuinely visible from the panel's top edge,
+// never the panel's hidden overflow box.
 async function readSystemPanel(page, viewport) {
     const phone = viewport.width <= 600;
     if (phone) {
@@ -65,37 +71,49 @@ async function readSystemPanel(page, viewport) {
         await expect(page.locator('#drawer-toggle')).toHaveAttribute('aria-expanded', 'true');
     }
     const panel = page.locator('#ui-panel');
-    // Scroll the h2 AND the population line into the panel's visible box:
-    // on the phone drawer the sticky handle covers the top of the panel.
-    await panel.evaluate((el) => {
-        const target = document.querySelector('#ui-panel > h2');
+    const metrics = await page.evaluate(() => {
+        const el = document.querySelector('#ui-panel');
         const handle = document.querySelector('#drawer-handle');
         const cover = handle && getComputedStyle(handle).display !== 'none' ? handle : null;
-        const topLimit = cover
-            ? cover.getBoundingClientRect().bottom
-            : el.getBoundingClientRect().top;
-        const delta = target.getBoundingClientRect().top - topLimit - 4;
-        el.scrollTop += delta;
+        return {
+            panelTop: el.getBoundingClientRect().top,
+            limit: cover ? cover.getBoundingClientRect().bottom : el.getBoundingClientRect().top,
+            panelBottom: el.getBoundingClientRect().bottom,
+            vh: window.innerHeight,
+        };
     });
+    // Scroll so the heading would sit just under the visible top edge.
+    await panel.evaluate((el, limit) => {
+        const target = el.querySelector(':scope > h2');
+        const delta = target.getBoundingClientRect().top - limit - 4;
+        el.scrollTop = Math.max(0, el.scrollTop + delta);
+    }, metrics.limit);
     await expect(page.locator('#selected-system')).toContainText('Population:');
-    // The text assertion is only meaningful if the heading and Population line
-    // are really in view, clear of the sticky drawer handle. The rest of the
-    // system details may extend below the fold and be reached by scrolling.
     const visible = await page.evaluate(() => {
         const el = document.querySelector('#ui-panel');
         const handle = document.querySelector('#drawer-handle');
         const cover = handle && getComputedStyle(handle).display !== 'none' ? handle : null;
-        const top = cover ? cover.getBoundingClientRect().bottom : el.getBoundingClientRect().top;
+        const limit = cover ? cover.getBoundingClientRect().bottom : el.getBoundingClientRect().top;
+        const panelBottom = el.getBoundingClientRect().bottom;
+        // The slice the player can actually see: below the sticky handle and
+        // above the panel's bottom edge (clipped to the viewport).
+        const sliceTop = Math.max(limit, el.getBoundingClientRect().top);
+        const sliceBottom = Math.min(panelBottom, window.innerHeight);
         const stats = [...document.querySelectorAll('#selected-system .stat-label')];
         const pop = stats.find((s) => s.textContent.includes('Population:'));
-        const r = pop.getBoundingClientRect();
-        const h = document.querySelector('#ui-panel > h2').getBoundingClientRect();
+        const h = el.querySelector(':scope > h2');
+        const hr = h.getBoundingClientRect();
+        const pr = pop.getBoundingClientRect();
         return {
-            h2Top: h.top,
-            popTop: r.top,
-            popBottom: r.bottom,
-            limit: top,
-            panelBottom: el.getBoundingClientRect().bottom,
+            h2Top: hr.top,
+            h2Bottom: hr.bottom,
+            popTop: pr.top,
+            popBottom: pr.bottom,
+            sliceTop,
+            sliceBottom,
+            limit,
+            panelBottom,
+            visible: pr.top >= sliceTop - 1 && pr.bottom <= sliceBottom + 1,
         };
     });
     expect(
@@ -105,19 +123,33 @@ async function readSystemPanel(page, viewport) {
     expect(
         visible.popTop,
         `Population hidden behind panel handle: ${JSON.stringify(visible)}`
-    ).toBeGreaterThanOrEqual(visible.limit - 1);
-    expect(visible.popBottom, `Population clipped: ${JSON.stringify(visible)}`).toBeLessThanOrEqual(
-        visible.panelBottom + 1
-    );
+    ).toBeGreaterThanOrEqual(visible.sliceTop - 1);
+    expect(
+        visible.popBottom,
+        `Population clipped below the visible panel: ${JSON.stringify(visible)}`
+    ).toBeLessThanOrEqual(visible.sliceBottom + 1);
+    // The heading and the whole Population line must fit inside the visible
+    // slice together — a scroll that hides the heading behind the handle would
+    // otherwise leave a "read" of a line the player cannot see.
+    expect(
+        visible.h2Top >= visible.sliceTop - 1 && visible.h2Bottom <= visible.sliceBottom + 1,
+        `Selected System heading not in the visible slice together with Population: ${JSON.stringify(visible)}`
+    ).toBe(true);
+    expect(
+        visible.visible,
+        `Population line not in the visible slice: ${JSON.stringify(visible)}`
+    ).toBe(true);
     const state = await panel.evaluate((el) => ({
         scrollTop: el.scrollTop,
         scrollHeight: el.scrollHeight,
         clientHeight: el.clientHeight,
         overflowY: getComputedStyle(el).overflowY,
+        overflowX: getComputedStyle(el).overflowX,
     }));
     expect(state.overflowY).toBe('auto');
     expect(state.scrollHeight).toBeGreaterThan(state.clientHeight);
     expect(state.scrollTop).toBeGreaterThan(0);
+    expect(state.overflowX, 'the side panel must not scroll sideways').toBe('hidden');
 }
 
 for (const viewport of SIZES) {
@@ -196,15 +228,33 @@ test('AS-FIT: Enter with body focus launches the selected charter', async ({ pag
     expect(await page.evaluate(() => window.__astrolog.charter.charterId)).toBe('express');
 });
 
-test('AS-FIT: Enter launches the selected charter from a focused card', async ({ page }) => {
+test('AS-FIT: Enter on the focused launch button launches the selected charter once', async ({
+    page,
+}) => {
     await boot(page, SIZES[4]);
+    await page.locator('[data-charter="express"]').click();
+    await expect(page.locator('[data-charter="express"]')).toHaveAttribute('aria-pressed', 'true');
+    await page.locator('#welcome-start').focus();
+    expect(await page.evaluate(() => document.activeElement?.id)).toBe('welcome-start');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#welcome-modal')).toBeHidden();
+    expect(await page.evaluate(() => window.__astrolog.charter.charterId)).toBe('express');
+});
+
+test('AS-FIT: Enter on a focused card launches the selected charter, not the card', async ({
+    page,
+}) => {
+    await boot(page, SIZES[4]);
+    // Standard is selected; Express only owns focus. Enter must launch the
+    // *selected* charter (Standard) and never the card that happens to be
+    // focused (that was the PR #41 review bug).
     await page.locator('[data-charter="express"]').focus();
     await page.keyboard.press('Enter');
     await expect(page.locator('#welcome-modal')).toBeHidden();
     expect(await page.evaluate(() => window.__astrolog.charter.charterId)).toBe('standard');
 });
 
-test('AS-FIT: keyboard-only user can Space-select then Enter-launch a card', async ({ page }) => {
+test('AS-FIT: keyboard-only user Space-selects a card then Enter launches it', async ({ page }) => {
     await boot(page, SIZES[4]);
     // First Tab lands on the standard card; second Tab on Express.
     await page.keyboard.press('Tab');
@@ -215,7 +265,7 @@ test('AS-FIT: keyboard-only user can Space-select then Enter-launch a card', asy
     await page.keyboard.press('Space');
     await expect(page.locator('[data-charter="express"]')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('#welcome-modal')).toBeVisible();
-    // Enter launches the now-selected charter from the same focused card.
+    // Enter launches the now-selected charter, even though the card owns focus.
     await page.keyboard.press('Enter');
     await expect(page.locator('#welcome-modal')).toBeHidden();
     expect(await page.evaluate(() => window.__astrolog.charter.charterId)).toBe('express');
@@ -415,13 +465,42 @@ test('AS-FIT: 12px text floor and 44px launch target in short and tall frames', 
 
 const PANEL_CONTROLS = [
     '#onboarding-checklist-summary',
+    '#onboarding-dismiss',
     '#btn-plan-from',
     '#btn-buy-depot',
     '#btn-buy-exclusive',
     '#route-from',
+    '#route-to',
     '#exclusive-route',
     '#section-actions > summary',
+    '#section-routes > summary',
 ];
+
+// Every interactive control in the panel, not a hand-picked sample: if a new
+// control is added without the touch floor the test catches it.
+const measurePanelControls = (page) =>
+    page.evaluate(() => {
+        // Collapsed <details> must not silently exempt a control from the
+        // floor: open every section before measuring.
+        for (const details of document.querySelectorAll('#ui-panel details')) details.open = true;
+        const out = [];
+        const els = document.querySelectorAll(
+            '#ui-panel button, #ui-panel select, #ui-panel details > summary, #ui-panel .tier-option, #ui-panel .best-trade-plan'
+        );
+        for (const el of els) {
+            const style = getComputedStyle(el);
+            if (style.display === 'none' || style.visibility === 'hidden') continue;
+            const r = el.getBoundingClientRect();
+            if (r.width === 0 && r.height === 0) continue;
+            const px = parseFloat(style.fontSize);
+            if (r.height < 44 || px < 12) {
+                out.push(
+                    `${el.tagName.toLowerCase()}${el.id ? '#' + el.id : '.' + el.className}: ${Math.round(r.height)}px/${px}px`
+                );
+            }
+        }
+        return { count: els.length, bad: out };
+    });
 
 // Touch frames: emulated phones and short landscape windows. The 1366x768
 // desktop frame uses a mouse pointer and keeps its original compact panel.
@@ -431,31 +510,20 @@ for (const viewport of SIZES.filter((v) => v.height <= 700 || v.width <= 600)) {
     }) => {
         await boot(page, viewport);
         await page.locator('#welcome-start').click();
-        if (viewport.width <= 600) await page.locator('#drawer-toggle').click();
-        const bad = await page.evaluate((sels) => {
-            // Collapsed <details> must not silently exempt a control from the
-            // floor: open every section before measuring.
-            for (const details of document.querySelectorAll('#ui-panel details')) {
-                details.open = true;
-            }
-            const out = [];
-            for (const sel of sels) {
-                const el = document.querySelector(sel);
-                if (!el) {
-                    out.push(`${sel}: missing`);
-                    continue;
-                }
-                const style = getComputedStyle(el);
-                if (style.display === 'none' || style.visibility === 'hidden') {
-                    out.push(`${sel}: hidden`);
-                    continue;
-                }
-                const r = el.getBoundingClientRect();
-                const px = parseFloat(style.fontSize);
-                if (r.height < 44 || px < 12) out.push(`${sel}: ${Math.round(r.height)}px/${px}px`);
-            }
-            return out;
-        }, PANEL_CONTROLS);
+        if (viewport.width <= 600) {
+            await page.locator('#drawer-toggle').click();
+            await expect(page.locator('#drawer-toggle')).toHaveAttribute('aria-expanded', 'true');
+        }
+        const { count, bad } = await measurePanelControls(page);
+        expect(count, 'no panel controls were measured').toBeGreaterThan(5);
+        const named = await page.evaluate(
+            (sels) => sels.filter((sel) => !document.querySelector(sel)),
+            PANEL_CONTROLS
+        );
+        expect(
+            named,
+            `expected panel controls missing at ${viewport.width}x${viewport.height}`
+        ).toEqual([]);
         expect(
             bad,
             `small panel controls at ${viewport.width}x${viewport.height}: ${bad.join('; ')}`
