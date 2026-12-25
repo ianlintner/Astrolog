@@ -1431,7 +1431,7 @@ button:active {
         width: calc(100vw - 2 * var(--space-3));
         max-width: calc(100vw - 2 * var(--space-3));
         padding: var(--space-3);
-        max-height: calc(100vh - 2 * var(--space-3));
+        max-height: calc(100dvh - 2 * var(--space-3));
         overflow-wrap: anywhere;
     }
 
@@ -1558,9 +1558,17 @@ button:active {
     }
 
     #welcome-modal .welcome-footer .start-button {
-        min-height: 44px;
+        min-height: 48px;
         padding: var(--space-2);
         font-size: var(--font-base);
+    }
+}
+
+/* Extremely short frames (e.g. 382x280): the selected card is already marked
+   by its green border, so the redundant SELECTED/SELECT line can go. */
+@media (max-height: 320px) {
+    #welcome-modal .charter-select {
+        display: none;
     }
 }
 
@@ -1578,8 +1586,8 @@ button:active {
    rather than clip the system panel. */
 @media (max-height: 420px) and (max-width: 600px) {
     #ui-panel.drawer-expanded {
-        max-height: calc(100dvh - 40px);
-        height: calc(100dvh - 40px);
+        max-height: calc(100dvh - 88px);
+        height: calc(100dvh - 88px);
         overflow-y: auto;
     }
 }

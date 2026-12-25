@@ -58,30 +58,41 @@ export class WelcomeModal {
                 this.hide();
                 return;
             }
-            // AS-FIT: Enter from the welcome window launches the selected
-            // charter. Let buttons handle their own Enter so a focused charter
-            // card still selects rather than silently launching the old pick.
-            if (event.key !== 'Enter' || event.repeat) return;
+            // AS-FIT: Enter launches from the first-run window only. A focused
+            // charter card selects its charter and launches in the same press;
+            // Help keeps its own button focus behaviour and is never launched.
+            if (event.key !== 'Enter' || event.repeat || this.isHelpMode) return;
             const target = event.target;
-            if (target instanceof HTMLElement && target.closest('button')) return;
+            const card = target instanceof Element ? target.closest('[data-charter]') : null;
+            if (card && this.options?.contains(card)) {
+                event.preventDefault();
+                this.selectCharter(card.dataset.charter);
+                this.activateStart();
+                return;
+            }
+            // Only launch when no control owns the key: a focused button handles
+            // its own Enter, and preventDefault must not swallow that.
+            const active = document.activeElement;
+            if (active && active !== document.body && active !== document.documentElement) return;
+            if (active instanceof Element && active.closest('#welcome-modal')) return;
             event.preventDefault();
             this.activateStart();
         });
-        // AS-FIT: gamepad A (button 0) launches too. Poll only while the modal
-        // is visible and require a fresh press so one tap is one launch.
+        // AS-FIT: gamepad A (button 0) launches during the first-run window.
+        // Polling starts with show()/showHelp() and stops on hide(), so no rAF
+        // loop survives the modal. The pressed edge is reset every time the
+        // window opens: a stuck button cannot launch on the opening frame.
         this.gamepadPressed = false;
+        this.gamepadFrame = null;
         this.pollGamepad = () => {
-            if (this.isVisible) {
-                const pad = this.readGamepad();
-                const pressed = Boolean(pad?.buttons?.[0]?.pressed);
-                if (pressed && !this.gamepadPressed) this.activateStart();
-                this.gamepadPressed = pressed;
-            } else {
-                this.gamepadPressed = false;
-            }
-            requestAnimationFrame(this.pollGamepad);
+            this.gamepadFrame = null;
+            if (!this.isVisible) return;
+            const pad = this.readGamepad();
+            const pressed = Boolean(pad?.buttons?.[0]?.pressed);
+            if (pressed && !this.gamepadPressed) this.activateStart();
+            this.gamepadPressed = pressed;
+            if (this.isVisible) this.gamepadFrame = requestAnimationFrame(this.pollGamepad);
         };
-        requestAnimationFrame(this.pollGamepad);
         for (const option of this.modal?.querySelectorAll('[data-charter]') ?? []) {
             const definition = CHARTERS[option.dataset.charter];
             if (!definition) continue;
@@ -108,10 +119,27 @@ export class WelcomeModal {
     readGamepad() {
         try {
             const pads = navigator.getGamepads?.() ?? [];
-            return [...pads].find((pad) => pad?.connected);
+            return [...pads].find((pad) => pad?.connected && pad.buttons?.length > 0);
         } catch {
             return null;
         }
+    }
+
+    // Restart on every opening: a held A from the previous session must be
+    // released before it can launch again.
+    startGamepadPolling() {
+        this.gamepadPressed = true;
+        if (this.gamepadFrame === null) {
+            this.gamepadFrame = requestAnimationFrame(this.pollGamepad);
+        }
+    }
+
+    stopGamepadPolling() {
+        if (this.gamepadFrame !== null) {
+            cancelAnimationFrame(this.gamepadFrame);
+            this.gamepadFrame = null;
+        }
+        this.gamepadPressed = false;
     }
 
     selectCharter(id) {
@@ -160,6 +188,7 @@ export class WelcomeModal {
         if (this.startButton) this.startButton.textContent = 'LAUNCH CHARTER →';
         if (this.modal) this.modal.style.display = 'flex';
         this.selectCharter(charterId);
+        this.startGamepadPolling();
     }
 
     showHelp(charterId = 'standard') {
@@ -173,9 +202,11 @@ export class WelcomeModal {
         if (this.startButton) this.startButton.textContent = 'CLOSE HELP ×';
         if (this.modal) this.modal.style.display = 'flex';
         this.selectCharter(charterId);
+        this.startGamepadPolling();
     }
 
     hide() {
+        this.stopGamepadPolling();
         if (this.modal) this.modal.style.display = 'none';
     }
 

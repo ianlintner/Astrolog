@@ -18,6 +18,8 @@ async function boot(page, viewport) {
         () => window.__astrolog?.starSystemManager?.starSystems?.length === 100
     );
     await expect(page.locator('#welcome-modal')).toBeVisible();
+    // Let the 180ms modal entrance finish before measuring box geometry.
+    await page.waitForTimeout(220);
 }
 
 // The launch control must be inside the frame without any programmatic scroll.
@@ -93,7 +95,56 @@ for (const viewport of SIZES) {
     });
 }
 
-test('AS-FIT: Enter launches the selected charter', async ({ page }) => {
+// The footer must stay pinned even in the tall-frame case where the copy
+// overflows (just above the short-frame media query threshold).
+test('AS-FIT: pinned footer works with overflowing copy at the 700px boundary', async ({
+    page,
+}) => {
+    await boot(page, { width: 700, height: 701 });
+    const state = await page.evaluate(() => ({
+        lockupVisible: getComputedStyle(document.querySelector('.title-lockup')).display !== 'none',
+    }));
+    expect(state.lockupVisible, 'tall frames keep the original lockup').toBe(true);
+    // Force the tall-frame copy to overflow so the pinned footer is exercised
+    // on the non-short side of the media query boundary.
+    await page.locator('.title-tagline').evaluate((el) => {
+        el.textContent = 'Long charter briefing. '.repeat(40);
+    });
+    const overflow = await page.evaluate(() => {
+        const scroll = document.querySelector('.welcome-scroll');
+        return { scrollHeight: scroll.scrollHeight, clientHeight: scroll.clientHeight };
+    });
+    expect(
+        overflow.scrollHeight,
+        'copy should overflow to exercise the scroll container'
+    ).toBeGreaterThan(overflow.clientHeight);
+    await assertLaunchVisible(page, { width: 700, height: 701 });
+    const pinned = await page.evaluate(() => {
+        const scroll = document.querySelector('.welcome-scroll');
+        scroll.scrollTop = scroll.scrollHeight;
+        const button = document.getElementById('welcome-start').getBoundingClientRect();
+        return { top: button.top, bottom: button.bottom, vh: window.innerHeight };
+    });
+    expect(pinned.top).toBeGreaterThanOrEqual(0);
+    expect(pinned.bottom).toBeLessThanOrEqual(pinned.vh);
+});
+
+test('AS-FIT: short-frame copy reflects the media query at 600x421', async ({ page }) => {
+    await boot(page, { width: 600, height: 421 });
+    const state = await page.evaluate(() => ({
+        lockup: getComputedStyle(document.querySelector('.title-lockup')).display,
+        verbose: getComputedStyle(document.querySelector('.title-tagline')).display,
+        cards: [...document.querySelectorAll('#charter-options .charter-option')].map((el) =>
+            el.getBoundingClientRect()
+        ),
+    }));
+    expect(state.lockup).toBe('none');
+    expect(state.verbose).toBe('none');
+    expect(Math.abs(state.cards[0].top - state.cards[1].top)).toBeLessThan(2);
+    await assertLaunchVisible(page, { width: 600, height: 421 });
+});
+
+test('AS-FIT: Enter with body focus launches the selected charter', async ({ page }) => {
     await boot(page, SIZES[4]);
     await page.locator('[data-charter="express"]').click();
     await expect(page.locator('[data-charter="express"]')).toHaveAttribute('aria-pressed', 'true');
@@ -103,26 +154,87 @@ test('AS-FIT: Enter launches the selected charter', async ({ page }) => {
     expect(await page.evaluate(() => window.__astrolog.charter.charterId)).toBe('express');
 });
 
-test('AS-FIT: gamepad A launches the selected charter', async ({ page }) => {
-    await page.addInitScript(() => {
-        window.__asFitPad = { connected: true, buttons: [{ pressed: false }] };
-        navigator.getGamepads = () => [window.__asFitPad];
-    });
+test('AS-FIT: Enter on a focused charter card selects and launches in one press', async ({
+    page,
+}) => {
     await boot(page, SIZES[4]);
-    await page.evaluate(() => {
-        window.__asFitPad.buttons[0].pressed = true;
-    });
+    await page.locator('[data-charter="express"]').focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#welcome-modal')).toBeHidden();
+    expect(await page.evaluate(() => window.__astrolog.charter.charterId)).toBe('express');
+});
+
+test('AS-FIT: Enter does not close Help', async ({ page }) => {
+    await boot(page, SIZES[4]);
+    await page.locator('#welcome-start').click();
+    await expect(page.locator('#welcome-modal')).toBeHidden();
+    await page.locator('#help-button').click();
+    await expect(page.locator('#welcome-start')).toHaveText(/CLOSE HELP/);
+    await page.locator('body').click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#welcome-modal')).toBeVisible();
+});
+
+const mockGamepad = (page, initialPressed = false) =>
+    page.addInitScript((pressed) => {
+        window.__asFitPad = { connected: true, buttons: [{ pressed }] };
+        navigator.getGamepads = () => [window.__asFitPad];
+    }, initialPressed);
+
+const setPad = (page, pressed) =>
+    page.evaluate((value) => {
+        window.__asFitPad.buttons[0].pressed = value;
+    }, pressed);
+
+test('AS-FIT: gamepad A requires a fresh press, then launches', async ({ page }) => {
+    await mockGamepad(page, true);
+    await boot(page, SIZES[4]);
+    // A held from page load must not launch on the opening frame.
+    await page.waitForTimeout(120);
+    await expect(page.locator('#welcome-modal')).toBeVisible();
+    await setPad(page, false);
+    await page.waitForTimeout(60);
+    await setPad(page, true);
     await expect(page.locator('#welcome-modal')).toBeHidden();
 });
 
-test('AS-FIT: 12px text floor and 44px launch target', async ({ page }) => {
-    await boot(page, SIZES[0]);
-    const tooSmall = await page.evaluate(() => {
+test('AS-FIT: gamepad polling stops when the modal closes', async ({ page }) => {
+    await mockGamepad(page);
+    await boot(page, SIZES[4]);
+    expect(await page.evaluate(() => window.__astrolog.welcome.gamepadFrame)).not.toBeNull();
+    await page.locator('#welcome-start').click();
+    await expect(page.locator('#welcome-modal')).toBeHidden();
+    expect(await page.evaluate(() => window.__astrolog.welcome.gamepadFrame)).toBeNull();
+    expect(await page.evaluate(() => window.__astrolog.welcome.gamepadPressed)).toBe(false);
+    // No further polling means a later press cannot trigger anything.
+    await setPad(page, true);
+    await page.waitForTimeout(120);
+    await expect(page.locator('#welcome-modal')).toBeHidden();
+});
+
+test('AS-FIT: gamepad A in Help closes Help without restarting the charter', async ({ page }) => {
+    await mockGamepad(page);
+    await boot(page, SIZES[4]);
+    await page.locator('#welcome-start').click();
+    await expect(page.locator('#welcome-modal')).toBeHidden();
+    const charter = await page.evaluate(() => window.__astrolog.charter.charterId);
+    await page.locator('#help-button').click();
+    await expect(page.locator('#welcome-start')).toHaveText(/CLOSE HELP/);
+    await setPad(page, false);
+    await page.waitForTimeout(60);
+    await setPad(page, true);
+    await expect(page.locator('#welcome-modal')).toBeHidden();
+    expect(await page.evaluate(() => window.__astrolog.charter.charterId)).toBe(charter);
+});
+
+const assertTextFloor = (page) =>
+    page.evaluate(() => {
         const modal = document.getElementById('welcome-modal');
         const bad = [];
         for (const el of modal.querySelectorAll('*')) {
             const style = getComputedStyle(el);
             if (style.display === 'none' || style.visibility === 'hidden') continue;
+            if (el.closest('[hidden]')) continue;
             const ownText = [...el.childNodes]
                 .filter((n) => n.nodeType === Node.TEXT_NODE)
                 .map((n) => n.textContent.trim())
@@ -133,9 +245,23 @@ test('AS-FIT: 12px text floor and 44px launch target', async ({ page }) => {
         }
         return bad;
     });
-    expect(tooSmall, `welcome text under 12px: ${tooSmall.join('; ')}`).toEqual([]);
-    const button = await page.locator('#welcome-start').boundingBox();
+
+test('AS-FIT: 12px text floor and 44px launch target in short and tall frames', async ({
+    page,
+}) => {
+    await boot(page, SIZES[0]);
+    let tooSmall = await assertTextFloor(page);
+    expect(tooSmall, `short-frame text under 12px: ${tooSmall.join('; ')}`).toEqual([]);
+    let button = await page.locator('#welcome-start').boundingBox();
     expect(button.height).toBeGreaterThanOrEqual(44);
-    const card = await page.locator('[data-charter="standard"]').boundingBox();
+    let card = await page.locator('[data-charter="standard"]').boundingBox();
+    expect(card.height).toBeGreaterThanOrEqual(44);
+
+    await boot(page, { width: 1280, height: 768 });
+    tooSmall = await assertTextFloor(page);
+    expect(tooSmall, `tall-frame text under 12px: ${tooSmall.join('; ')}`).toEqual([]);
+    button = await page.locator('#welcome-start').boundingBox();
+    expect(button.height).toBeGreaterThanOrEqual(44);
+    card = await page.locator('[data-charter="standard"]').boundingBox();
     expect(card.height).toBeGreaterThanOrEqual(44);
 });
