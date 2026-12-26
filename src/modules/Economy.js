@@ -7,17 +7,20 @@ export function routeHops(path) {
     return path.length - 1;
 }
 
-export function tripDays(path) {
-    return BALANCE.baseDays + BALANCE.daysPerHop * routeHops(path);
+export function tripDays(path, speedMult = 1) {
+    const days = BALANCE.baseDays + BALANCE.daysPerHop * routeHops(path);
+    if (!speedMult || speedMult === 1) return days;
+    return Math.round((days / speedMult) * 10) / 10;
 }
 
-export function fuelCost(path) {
-    return BALANCE.fuelPerHop * routeHops(path);
+export function fuelCost(path, fuelMult = 1) {
+    return Math.round(BALANCE.fuelPerHop * routeHops(path) * fuelMult);
 }
 
 // Fraction of a trip completed in one day (a speed-1 freighter finishes in tripDays days).
-export function tripProgress(path, speed = 1) {
-    return speed / tripDays(path);
+export function tripProgress(path, speed = 1, speedMult = 1) {
+    const baseDays = BALANCE.baseDays + BALANCE.daysPerHop * routeHops(path);
+    return (speed * speedMult) / baseDays;
 }
 
 export function dailyUpkeep(vehicleCount) {
@@ -47,8 +50,8 @@ export function deliveryProfit(route, vehicle, warehouseBonus = 0) {
     return Math.floor(routeMargin(route) * vehicle.capacity * (1 + warehouseBonus));
 }
 
-export function netPerTrip(route, vehicle, warehouseBonus = 0) {
-    return deliveryProfit(route, vehicle, warehouseBonus) - fuelCost(route.path);
+export function netPerTrip(route, vehicle, warehouseBonus = 0, fuelMult = 1) {
+    return deliveryProfit(route, vehicle, warehouseBonus) - fuelCost(route.path, fuelMult);
 }
 
 // Gross scheduled income before any running cost.
@@ -65,14 +68,17 @@ export function grossDailyIncome(routes, vehicles) {
 
 // Expected net credits per day: gross - fuel - upkeep for every owned freighter
 // (assigned or idle) - trade-rights maintenance.
-export function netDailyIncome(routes, vehicles, tradeRights = 0) {
+export function netDailyIncome(routes, vehicles, tradeRights = 0, eventManager = null) {
     let income = 0;
     for (const route of routes) {
         if (!route.active) continue;
         const vehicle = vehicles.find((v) => v.id === route.vehicleId);
         if (!vehicle) continue;
-        const tripsPerDay = tripProgress(route.path, vehicle.speed);
-        income += (routeMargin(route) * vehicle.capacity - fuelCost(route.path)) * tripsPerDay;
+        const speedMult = eventManager?.speedMultiplier(route) ?? 1;
+        const fuelMult = eventManager?.fuelMultiplier(route) ?? 1;
+        const margin = routeMargin(route) * (eventManager?.marginMultiplier(route) ?? 1);
+        const tripsPerDay = tripProgress(route.path, vehicle.speed, speedMult);
+        income += (margin * vehicle.capacity - fuelCost(route.path, fuelMult)) * tripsPerDay;
     }
     const costs = dailyUpkeep(vehicles.length) + tradeRights * BALANCE.tradeRightsMaintenancePerDay;
     return Math.floor(income - costs);
@@ -116,8 +122,9 @@ function factorWithCounts(route, lanes, exportMarkets, importMarkets) {
  * DOM, no timers, no game-state references.
  */
 export class MarketPressure {
-    constructor(sourceFns = []) {
+    constructor(sourceFns = [], eventManager = null) {
         this.sourceFns = sourceFns;
+        this.eventManager = eventManager;
         this.lanes = new Map();
         this.exportMarkets = new Map();
         this.importMarkets = new Map();
@@ -157,7 +164,8 @@ export class MarketPressure {
     }
 
     margin(route) {
-        return Math.max(1, Math.floor((route?.profit ?? 0) * this.factor(route)));
+        const eventMult = this.eventManager?.marginMultiplier(route) ?? 1;
+        return Math.max(1, Math.floor((route?.profit ?? 0) * this.factor(route) * eventMult));
     }
 
     // Read-only snapshot of today's counts with `extraRoutes` more trips on the
@@ -185,7 +193,11 @@ export class MarketPressure {
     prospectiveMargin(route, extraRoutes = 1) {
         return Math.max(
             1,
-            Math.floor((route?.profit ?? 0) * this.prospectiveFactor(route, extraRoutes))
+            Math.floor(
+                (route?.profit ?? 0) *
+                    this.prospectiveFactor(route, extraRoutes) *
+                    (this.eventManager?.marginMultiplier(route) ?? 1)
+            )
         );
     }
 
@@ -199,20 +211,36 @@ export class MarketPressure {
                         counts.lanes,
                         counts.exportMarkets,
                         counts.importMarkets
-                    )
+                    ) *
+                    (this.eventManager?.marginMultiplier(route) ?? 1)
             )
         );
     }
 
     // Cache the current margin on every route so earnings and the UI share it.
     apply(routes) {
-        for (const route of routes) route.effectiveProfit = this.margin(route);
+        // Store the pressure-only margin: dispatch multipliers are applied by
+        // margin()/marginWithCounts() and every spender, so they are counted
+        // exactly once whether or not the route cache is present.
+        for (const route of routes) {
+            route.effectiveProfit = Math.max(
+                1,
+                Math.floor((route?.profit ?? 0) * this.factor(route))
+            );
+        }
     }
 
     refresh() {
         const routes = this.allRoutes();
         this.update(routes);
         this.apply(routes);
+    }
+
+    // Re-price already-cached margins in place after a dispatch is resolved.
+    // Must not advance the smoothed counts: that would double-count today's
+    // routes and change the balance simulation.
+    reapply() {
+        this.apply(this.allRoutes());
     }
 
     // Best currently effective margin for a good in one of a system's markets.

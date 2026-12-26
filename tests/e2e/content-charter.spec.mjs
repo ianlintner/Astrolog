@@ -102,7 +102,7 @@ test('charter selection: Express win copy, then Standard again', async ({ page }
     const saved = await page.evaluate(() =>
         JSON.parse(localStorage.getItem('space-logistics-tycoon-save'))
     );
-    expect(saved.version).toBe(6);
+    expect(saved.version).toBe(7);
     expect(saved.charter.charterId).toBe('express');
     expect(saved.charter.status).toBe('won');
     expect(

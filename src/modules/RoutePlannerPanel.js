@@ -234,7 +234,8 @@ export class RoutePlannerPanel {
         const currentNet = netDailyIncome(
             this.ctx.routeManager?.routes ?? [],
             this.ctx.vehicleManager?.vehicles ?? [],
-            this.ctx.gameState?.tradeRights?.length ?? 0
+            this.ctx.gameState?.tradeRights?.length ?? 0,
+            this.ctx.eventManager ?? null
         );
         const note = selected
             ? `<p class="plan-prospective" id="plan-prospective">Prospective net after creating: ${fmt(

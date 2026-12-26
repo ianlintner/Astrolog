@@ -29,6 +29,7 @@ import {
     tierMix,
 } from '../src/modules/VehicleTiers.js';
 import { advanceWorldDay, startNewWorld } from '../src/modules/World.js';
+import { EventManager } from '../src/modules/Events.js';
 
 export const DEFAULT_SEEDS = 20;
 export const POLICIES = ['idle', 'greedy'];
@@ -86,7 +87,10 @@ export function createWorld(seed, charterId = 'standard') {
         random,
         marketPressure
     );
+    const eventManager = new EventManager(seed);
     routeManager.aiCompetitorManager = aiCompetitorManager;
+    routeManager.eventManager = eventManager;
+    marketPressure.eventManager = eventManager;
     marketPressure.sourceFns = [
         () => routeManager.routes,
         () => aiCompetitorManager.aiPlayers.flatMap((ai) => ai.routes),
@@ -100,6 +104,7 @@ export function createWorld(seed, charterId = 'standard') {
         routeManager,
         aiCompetitorManager,
         marketPressure,
+        eventManager,
         charter: new Charter({ charterId }),
     };
     startNewWorld(world);
@@ -255,6 +260,30 @@ function greedyTurn(world) {
     }
 }
 
+// A scripted player answers each dispatch. `idle` always takes the free B.
+function answerEvent(world, policy) {
+    const events = world.eventManager;
+    if (!events?.pendingEvent) return;
+    const event = events.pendingEvent;
+    const costA = event.choices.find((c) => c.key === 'A')?.cost ?? Infinity;
+    const routes = activePlayerRoutes(world);
+    const touching = routes.filter(
+        (r) =>
+            r.to === event.target.systemId ||
+            r.from === event.target.systemId ||
+            (r.path ?? []).includes(event.target.systemId)
+    ).length;
+    const worthwhile =
+        event.id === 'trade_boom' ||
+        event.id === 'fuel_subsidy' ||
+        (event.id === 'solar_storm' && touching >= 1) ||
+        (event.id === 'emergency_medical' && world.gameState.getTotalDepots() < 6);
+    const affordable = costA <= world.gameState.credits - BALANCE.aiFleetReserve;
+    const choice = policy === 'greedy' && affordable && worthwhile ? 'A' : 'B';
+    const result = events.resolveChoice(choice, world);
+    if (result.ok) world.marketPressure.reapply();
+}
+
 const POLICY_TURNS = {
     idle: () => {},
     greedy: greedyTurn,
@@ -275,6 +304,10 @@ export function playCharter(seed, policy, charterId = 'standard') {
         advanceWorldDay(world);
         peakCredits = Math.max(peakCredits, gameState.credits);
         charter.check(gameState, world.routeManager.getActiveRoutes().length);
+        if (charter.isRunning && world.eventManager.shouldTrigger(gameState.day, charter)) {
+            world.eventManager.triggerEvent(world);
+            answerEvent(world, policy);
+        }
         if (charter.isRunning && gameState.day % GREEDY.actEveryDays === 1) turn(world);
     }
 
@@ -299,6 +332,7 @@ export function playCharter(seed, policy, charterId = 'standard') {
             (sum, ai) => sum + ai.routes.filter((r) => r.active).length,
             0
         ),
+        eventsResolved: world.eventManager.resolvedCount,
         tierMix: {
             player: tierMix(world.vehicleManager.vehicles),
             rivals: tierMix(world.aiCompetitorManager.aiPlayers.flatMap((ai) => ai.vehicles)),
@@ -339,6 +373,8 @@ export function summarize(runs) {
         medianFinalCredits: median(runs.map((r) => r.credits)),
         bankruptcies: runs.filter((r) => r.bankrupt).length,
         medianRivalRoutes: median(runs.map((r) => r.rivalRoutes)),
+        medianEventsResolved: median(runs.map((r) => r.eventsResolved ?? 0)),
+        minEventsResolved: runs.length ? Math.min(...runs.map((r) => r.eventsResolved ?? 0)) : 0,
         tierMix: { player: sumTierMix(runs, 'player'), rivals: sumTierMix(runs, 'rivals') },
     };
 }
@@ -386,6 +422,8 @@ export function simulate({
 // A single-report call keeps the original standard behaviour; a multi-charter
 // report from the default run checks standard with CHECK_BANDS and express with
 // EXPRESS_BANDS, plus the cross-charter "harder but not impossible" comparison.
+export const MIN_EVENTS = Object.freeze({ standard: 3, express: 2 });
+
 export function checkReport(report, bands = CHECK_BANDS, expressBands = EXPRESS_BANDS) {
     if (report.charters) {
         const standard = report.charters.find((r) => r.charter.id === 'standard');
@@ -408,6 +446,14 @@ export function checkReport(report, bands = CHECK_BANDS, expressBands = EXPRESS_
     }
     const failures = [];
     const { idle, greedy } = report.policies;
+    const minEvents = MIN_EVENTS[report.charter?.id] ?? 0;
+    for (const [name, summary] of Object.entries(report.policies)) {
+        if ((summary.medianEventsResolved ?? 0) < minEvents) {
+            failures.push(
+                `${name} resolves median ${summary.medianEventsResolved} dispatches, need >= ${minEvents}`
+            );
+        }
+    }
 
     if (idle) {
         const lossRate = 1 - idle.winRate;
@@ -484,7 +530,15 @@ function formatTable(report) {
         return report.charters.map(formatTable).join('\n\n');
     }
     const rows = [
-        ['policy', 'win rate', 'median win day', 'median final cr', 'bankruptcies', 'rival routes'],
+        [
+            'policy',
+            'win rate',
+            'median win day',
+            'median final cr',
+            'bankruptcies',
+            'rival routes',
+            'events',
+        ],
         ...Object.entries(report.policies).map(([name, s]) => [
             name,
             `${pct(s.winRate)} (${s.wins}/${s.seeds})`,
@@ -492,6 +546,7 @@ function formatTable(report) {
             String(s.medianFinalCredits),
             String(s.bankruptcies),
             String(s.medianRivalRoutes),
+            String(s.medianEventsResolved ?? 0),
         ]),
     ];
     const widths = rows[0].map((_, col) => Math.max(...rows.map((row) => row[col].length)));

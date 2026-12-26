@@ -12,6 +12,7 @@ import { DayCache } from './modules/DayCache.js';
 import { AICompetitorManager } from './modules/AICompetitor.js';
 import { SaveManager } from './modules/SaveManager.js';
 import { Random, seedFromSearch } from './modules/Random.js';
+import { EventManager } from './modules/Events.js';
 import { createAudio, defaultStorage } from './modules/Audio.js';
 import { Charter, isBetterResult, resultFrom, bestResultKey } from './modules/Charter.js';
 import { Onboarding } from './modules/Onboarding.js';
@@ -71,12 +72,16 @@ class Game {
         this.vehicleManager = new VehicleManager();
         // One pressure model shared by player and AI routes; no DOM, no timers.
         this.marketPressure = new MarketPressure();
+        this.eventManager = new EventManager(seed);
+        if (savedGame?.events) this.eventManager.restore(savedGame.events);
+        this.marketPressure.eventManager = this.eventManager;
         this.routeManager = new RouteManager(
             this.gameState,
             this.starSystemManager,
             this.vehicleManager,
             this.marketPressure
         );
+        this.routeManager.eventManager = this.eventManager;
 
         // Initialize AI competitor manager
         this.aiCompetitorManager = new AICompetitorManager(
@@ -137,6 +142,7 @@ class Game {
             this.marketPressure,
             this.audio
         );
+        this.uiManager.setEventManager(this.eventManager, (key) => this.resolveEvent(key));
 
         // Pass save/reset functions to UI manager
         this.uiManager.setSaveManager(
@@ -165,6 +171,7 @@ class Game {
             vehicleManager: this.vehicleManager,
             routeManager: this.routeManager,
             marketPressure: this.marketPressure,
+            eventManager: this.eventManager,
         };
 
         this.routePlanner = new RoutePlannerPanel({
@@ -282,7 +289,8 @@ class Game {
             if (target && ['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON'].includes(target.tagName)) {
                 return;
             }
-            if (this.uiManager?.isCharterOverlayOpen()) return;
+            if (this.uiManager?.isCharterOverlayOpen() || this.uiManager?.isEventModalOpen())
+                return;
             for (const id of ['welcome-modal', 'confirm-modal']) {
                 const overlay = document.getElementById(id);
                 if (overlay && getComputedStyle(overlay).display !== 'none') return;
@@ -343,7 +351,8 @@ class Game {
             this.random,
             this.charter,
             this.onboarding,
-            this.uiManager?.selectedTierId
+            this.uiManager?.selectedTierId,
+            this.eventManager
         );
     }
 
@@ -396,7 +405,7 @@ class Game {
 
     advanceDay() {
         // The result overlay pauses both the player economy and the AI rivals.
-        if (this.uiManager?.isCharterOverlayOpen()) return;
+        if (this.uiManager?.isCharterOverlayOpen() || this.uiManager?.isEventModalOpen()) return;
 
         advanceWorldDay(this);
 
@@ -431,6 +440,31 @@ class Game {
             this.routeManager.getActiveRoutes().length
         );
         if (transition) this.onCharterEnd();
+        else if (
+            this.charter.isRunning &&
+            this.eventManager.shouldTrigger(this.gameState.day, this.charter)
+        ) {
+            this.eventManager.triggerEvent(this);
+            this.uiManager.updateAll();
+            this.saveGame();
+        }
+    }
+
+    // Choice A may be disabled in the modal; the manager is the authority on
+    // affordability so an out-of-date button can never spend unavailable cr.
+    resolveEvent(key) {
+        const result = this.eventManager.resolveChoice(key, this);
+        if (!result.ok) {
+            this.uiManager.showEventError(result.error);
+            return result;
+        }
+        this.marketPressure.reapply();
+        this.uiManager.updateAll();
+        this.saveGame();
+        // Resume the day clock exactly where it was paused.
+        this.dayStartedAt = Date.now();
+        this.frozenDayProgress = null;
+        return result;
     }
 
     onCharterEnd() {
@@ -476,6 +510,7 @@ class Game {
     newCharter(charterId = 'standard', keepWelcomeHidden = false) {
         this.saveManager.deleteSave();
         this.random = new Random(crypto.getRandomValues(new Uint32Array(1))[0]);
+        this.eventManager.reset(this.random.seed);
         this.starSystemManager.random = this.random;
         this.aiCompetitorManager.random = this.random;
 
@@ -486,6 +521,7 @@ class Game {
         this.routeManager.routes = [];
         this.aiCompetitorManager.aiPlayers = [];
         this.marketPressure.reset();
+        document.getElementById('event-modal')?.classList.remove('open');
         this.charter = new Charter({ charterId });
 
         this.uiManager.setCharter(this.charter);
@@ -516,7 +552,8 @@ class Game {
         // Freeze motion while the charter result overlay is open. On resume,
         // shift the anchor by the paused wall-clock duration so the freighter
         // continues from the same visual point instead of jumping forward.
-        const paused = !!this.uiManager?.isCharterOverlayOpen();
+        const paused =
+            !!this.uiManager?.isCharterOverlayOpen() || !!this.uiManager?.isEventModalOpen();
         if (paused) {
             if (this.frozenDayProgress === null) {
                 this.frozenDayProgress = dayProgress(now, this.dayStartedAt);

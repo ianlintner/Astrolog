@@ -61,6 +61,88 @@ export class UIManager {
     }
 
     // The map route planner (RoutePlannerPanel) re-reads live state on every UI refresh.
+    setEventManager(eventManager, onChoice = null) {
+        this.eventManager = eventManager;
+        this.onEventChoice = onChoice;
+        this.setupEventModal();
+        this.renderEventModal();
+    }
+
+    isEventModalOpen() {
+        const modal = document.getElementById('event-modal');
+        return !!modal && modal.classList.contains('open');
+    }
+
+    setupEventModal() {
+        const modal = document.getElementById('event-modal');
+        if (!modal || this.eventModalWired) return;
+        this.eventModalWired = true;
+        modal.addEventListener('click', (event) => {
+            const button = event.target.closest('[data-event-choice]');
+            if (!button || button.disabled) return;
+            this.onEventChoice?.(button.dataset.eventChoice);
+        });
+    }
+
+    renderEventModal() {
+        const modal = document.getElementById('event-modal');
+        if (!modal) return;
+        const event = this.eventManager?.pendingEvent;
+        modal.classList.toggle('open', !!event);
+        if (!event) return;
+        document.getElementById('event-kicker').textContent =
+            `GALACTIC DISPATCH · DAY ${this.gameState.day}`;
+        document.getElementById('event-title').textContent = event.title;
+        document.getElementById('event-description').textContent = event.description;
+        document.getElementById('event-target').textContent =
+            event.goodId != null
+                ? `Target: system ${event.systemId} · ${event.goodId}`
+                : `Target: system ${event.systemId}`;
+        const container = document.getElementById('event-choices');
+        container.innerHTML = event.choices
+            .map((choice) => {
+                const cost = Number.isFinite(choice.cost) ? choice.cost : 0;
+                const unaffordable = cost > this.gameState.credits;
+                const disabled = unaffordable ? 'disabled' : '';
+                const note = unaffordable
+                    ? `Requires ${this.formatTitleNumber(cost)} cr`
+                    : choice.key === 'B'
+                      ? 'Free action — always available'
+                      : `Spend ${this.formatTitleNumber(cost)} cr`;
+                return `<button type="button" class="event-choice" data-event-choice="${UIManager.escapeHtml(choice.key)}" ${disabled}>
+                    <strong>${UIManager.escapeHtml(choice.label)}</strong>
+                    <span class="event-cost">${cost ? this.formatNumber(cost) + ' cr' : '0 cr'}</span>
+                    <small>${note}</small>
+                </button>`;
+            })
+            .join('');
+        const error = document.getElementById('event-error');
+        error.hidden = true;
+    }
+
+    showEventError(message) {
+        const error = document.getElementById('event-error');
+        if (!error) return;
+        error.textContent = message;
+        error.hidden = false;
+    }
+
+    renderEventChips() {
+        const container = document.getElementById('event-chips');
+        if (!container) return;
+        const beacons = this.eventManager?.getActiveBeacons() ?? [];
+        container.innerHTML = beacons
+            .map(
+                (b) =>
+                    `<span class="event-chip${b.isStorm ? ' storm' : ''}" title="${UIManager.escapeHtml(
+                        b.label
+                    )} until day ${Number.isFinite(b.expiresDay) ? b.expiresDay : 0}">${UIManager.escapeHtml(
+                        b.label
+                    )} · D${Number.isFinite(b.expiresDay) ? b.expiresDay : 0}</span>`
+            )
+            .join('');
+    }
+
     setPlanner(planner) {
         this.planner = planner;
         this.refreshTierPanel();
@@ -436,6 +518,8 @@ export class UIManager {
     }
 
     updateAll() {
+        this.renderEventModal();
+        this.renderEventChips();
         // State-changing actions invalidate both trade searches; day changes are
         // handled by DayCache itself. updateSelectedSystemUI() then refreshes rows.
         this.bestTradesPanel?.invalidate();
@@ -450,6 +534,7 @@ export class UIManager {
     }
 
     updateStats() {
+        this.renderEventChips();
         const creditsValue = Math.floor(this.gameState.credits);
         const incomeValue = Math.floor(this.routeManager.calculateDailyIncome());
         const creditsEl = document.getElementById('credits');

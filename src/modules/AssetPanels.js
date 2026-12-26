@@ -1,7 +1,7 @@
 // AssetPanels.js - renders the lower, collapsible asset and rival sections.
 // Extracted from UIManager without behaviour changes; ctx is the UIManager,
 // which owns the game managers these views read from.
-import { netPerTrip, routeMargin, tripDays } from './Economy.js';
+import { fuelCost, routeMargin, tripDays } from './Economy.js';
 import { confirmAction, toast } from './Notify.js';
 import { routeNetPerDay } from './Planner.js';
 import { getTier } from './VehicleTiers.js';
@@ -22,8 +22,15 @@ export function renderRouteList(ctx) {
         const good = ctx.gameState.getGoodByName(route.good);
         const vehicle = ctx.vehicleManager.getVehicle(route.vehicleId);
         const tripLength = tripDays(route.path);
-        const net = netPerTrip(route, vehicle);
-        const margin = routeMargin(route);
+        const margin =
+            ctx.marketPressure?.margin?.(route) ??
+            routeMargin(route) * (ctx.eventManager?.marginMultiplier(route) ?? 1);
+        // One accounting basis for all three surfaces: route list, planner and
+        // HUD Daily Income all derive from the same effective margin, fuel and
+        // speed multipliers.
+        const net =
+            Math.floor(margin * vehicle.capacity) -
+            fuelCost(route.path, ctx.eventManager?.fuelMultiplier(route) ?? 1);
         const marginText =
             margin === route.profit
                 ? `${margin}cr/unit`
@@ -41,7 +48,13 @@ export function renderRouteList(ctx) {
                 ${exclusiveBadge}
                 Trip: ${tripLength} day${tripLength === 1 ? '' : 's'}<br>
                 <span class="${profitClass}">Net/trip: ${net}cr</span> (after fuel)<br>
-                <span class="${profitClass}">Net/day: ${routeNetPerDay(route, vehicle)} cr</span><br>
+                <span class="${profitClass}">Net/day: ${routeNetPerDay(
+                    route,
+                    vehicle,
+                    0,
+                    ctx.eventManager,
+                    margin
+                )} cr</span><br>
                 <span class="${profitClass}">Margin: ${marginText}</span><br>
                 <button type="button" data-close-route="${route.id}">Close</button>
             </div>

@@ -132,8 +132,14 @@ function reportWith(idle, greedy) {
     };
 }
 
-const GOOD_IDLE = { winRate: 0, medianFinalCredits: 1000, bankruptcies: 5 };
+const GOOD_IDLE = {
+    winRate: 0,
+    medianFinalCredits: 1000,
+    bankruptcies: 5,
+    medianEventsResolved: 7,
+};
 const GOOD_GREEDY = {
+    medianEventsResolved: 6,
     winRate: 0.7,
     earliestWinDay: 80,
     medianFinalCredits: 1000,
