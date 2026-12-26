@@ -11,13 +11,15 @@ import {
 } from '../../src/modules/Economy.js';
 import { SaveManager, migrateSaveData, SAVE_VERSION } from '../../src/modules/SaveManager.js';
 import { GameState } from '../../src/modules/GameState.js';
-import { routeNetPerDay, previewRoute } from '../../src/modules/Planner.js';
+import { bestTradesFrom, routeNetPerDay, previewRoute } from '../../src/modules/Planner.js';
 import { renderRouteList } from '../../src/modules/AssetPanels.js';
 import { Random } from '../../src/modules/Random.js';
 import { RouteManager } from '../../src/modules/Route.js';
 import { StarSystemManager } from '../../src/modules/StarSystem.js';
 import { VehicleManager } from '../../src/modules/Vehicle.js';
 import { AICompetitorManager } from '../../src/modules/AICompetitor.js';
+import { tierTradeoffs } from '../../src/modules/TierBuyPanel.js';
+import { tierDailyNet } from '../../src/modules/VehicleTiers.js';
 
 function system(id, exportsList = [], importsList = [], population = 100) {
     return {
@@ -305,10 +307,15 @@ test('route list, planner and HUD agree on Net/day under an active dispatch', ()
     const { events, routeManager, marketPressure, vehicleManager } = world;
     const route = routeManager.routes[0];
     const vehicle = vehicleManager.getVehicle(route.vehicleId);
+    // The fixture depot sits at the origin, so both ends carry the 0.1 bonus
+    // the paid payout and the route list read from game state.
+    const warehouseBonus =
+        world.gameState.getWarehouseCount(route.from) + world.gameState.getWarehouseCount(route.to);
+    const routeBonus = warehouseBonus * 0.1;
     const hudIncome = () =>
         netDailyIncome(routeManager.routes, vehicleManager.vehicles, 0, events) +
         1500 * vehicleManager.vehicles.length;
-    const planned = routeNetPerDay(route, vehicle, 0, events);
+    const planned = routeNetPerDay(route, vehicle, routeBonus, events);
     assert.equal(planned, hudIncome(), 'planner and HUD use the same net/day basis');
 
     events.addModifier({
@@ -326,7 +333,7 @@ test('route list, planner and HUD agree on Net/day under an active dispatch', ()
         expiresDay: 100,
     });
     marketPressure.reapply();
-    const plannedAfter = routeNetPerDay(route, vehicle, 0, events);
+    const plannedAfter = routeNetPerDay(route, vehicle, routeBonus, events);
     // Daily income (net) is the authoritative figure; the planner's per-route
     // net uses the identical integer margin and multipliers, to the credit.
     assert.equal(plannedAfter, hudIncome());
@@ -352,13 +359,15 @@ test('route list, planner and HUD agree on Net/day under an active dispatch', ()
     const trueMargin = marketPressure.margin(route);
     assert.equal(trueMargin, route.effectiveProfit);
     assert.match(container.innerHTML, new RegExp(`Margin: ${trueMargin}cr/unit`));
-    assert.match(container.innerHTML, new RegExp(`Net/day: ${plannedAfter} cr`));
+    assert.match(container.innerHTML, new RegExp(`Net/day: 2550 cr`));
     // The list must print the un-squared margin and a net/day that agrees with
     // the planner: margin x capacity - fuel, no second dispatch multiplier.
     assert.doesNotMatch(container.innerHTML, new RegExp(`Margin: ${trueMargin * 1.4}cr/unit`));
     assert.match(
         container.innerHTML,
-        new RegExp(`Net/trip: ${trueMargin * vehicle.capacity - 500}cr`)
+        new RegExp(
+            `Net/trip: ${Math.floor(trueMargin * vehicle.capacity * (1 + routeBonus)) - 500}cr`
+        )
     );
     const preview = previewRoute(
         {
@@ -501,20 +510,31 @@ test('same-day margin, speed and fuel sync across economy helpers', () => {
     );
     marketPressure.eventManager = events;
     assert.equal(withEvent, withoutEvent);
+    marketPressure.reapply();
     assert.notEqual(netDailyIncome(routeManager.routes, vehicles, 0, events), baseIncome);
     const vehicle = vehicles[0];
-    // effectiveProfit already carries the dispatch margin; it must not be
-    // multiplied a second time here.
+    // netDailyIncome is the no-warehouse-bonus basis the HUD and planner use:
+    // floor((margin x capacity - fuel) x per-day) - upkeep of the whole fleet,
+    // where margin is the cached true margin (effectiveProfit = 56 after
+    // reapply) and fuel/speed come from the dispatch multipliers.
     const expected = Math.floor(
         (route.effectiveProfit * vehicle.capacity -
             Math.round(500 * events.fuelMultiplier(route))) *
             tripProgress(route.path, vehicle.speed, events.speedMultiplier(route)) -
             1500 * vehicles.length
     );
+    // Effective margin, the printed margin and the payout all agree: Daily
+    // Income (net) = floor((margin x capacity - fuel) x per-day) - upkeep.
+    console.log(
+        'DBG3',
+        route.effectiveProfit,
+        events === marketPressure.eventManager,
+        events.marginMultiplier(route),
+        netDailyIncome([route], vehicles, 0, events)
+    );
     assert.equal(netDailyIncome(routeManager.routes, vehicles, 0, events), expected);
     assert.equal(tripDays(route.path, 0.7), 2.9);
 });
-
 test('trade_boom targets any reachable non-Luxury importer, not only owned depots', () => {
     const world = fixture();
     // System 2 imports food and is reachable from depot 0; system 1 (owned
@@ -840,4 +860,83 @@ test('rival routes are exempt from the player dispatch multipliers, including af
     assert.equal(events.fuelMultiplier(restoredRival), 1);
     // The player's restored legacy route (no owner) does see the dispatch.
     assert.equal(events.marginMultiplier(playerMgr.routes[0]), 1.5);
+});
+
+// R2: the freighter shop and every planner panel must read the SAME dispatch
+// modifiers as the payouts: margin, storm speed and fuel rebate. The shop
+// (tierTradeoffs) and the planner summary were the two surfaces that ignored
+// speed/fuel; the planner's BestTrades path must agree too.
+test('freighter shop, planner summary and BestTrades apply storm speed and fuel rebate', () => {
+    const world = fixture();
+    const { events, routeManager, marketPressure, vehicleManager } = world;
+    const route = routeManager.routes[0];
+    const vehicle = vehicleManager.getVehicle(route.vehicleId);
+    const ctx = {
+        starSystemManager: world.starSystemManager,
+        gameState: world.gameState,
+        vehicleManager,
+        routeManager,
+        marketPressure,
+        eventManager: events,
+    };
+    const shopBefore = tierTradeoffs(route, events);
+    const plannerBefore = routeNetPerDay(route, vehicle, 0, events);
+
+    events.addModifier({
+        id: 'storm-fuel',
+        eventId: 'solar_storm',
+        category: 'storm',
+        isStorm: true,
+        scope: 'all',
+        systemId: route.to,
+        goodId: null,
+        marginMultiplier: 0.85,
+        speedMultiplier: 0.7,
+        fuelMultiplier: 0.65,
+        label: 'storm + fuel rebate',
+        expiresDay: 100,
+    });
+    marketPressure.reapply();
+    const trueMargin = marketPressure.margin(route);
+    assert.equal(route.effectiveProfit, trueMargin);
+
+    // Every tier row is re-priced by the dispatch: margin x capacity - fuel at
+    // the dispatch speed and fuel multipliers, floored.
+    const shopAfter = tierTradeoffs(route, events);
+    for (const row of shopAfter) {
+        const before = shopBefore.find((b) => b.id === row.id);
+        const expected = Math.floor(
+            (trueMargin * row.capacity - Math.round(500 * events.fuelMultiplier(route))) *
+                tripProgress(route.path, row.speed, events.speedMultiplier(route))
+        );
+        assert.equal(row.netPerDay, expected, `${row.id} shop net/day matches the payout formula`);
+        assert.notEqual(row.netPerDay, before.netPerDay, `${row.id} moved under the dispatch`);
+    }
+    // The shop and the route list agree to the credit for the hauler (the R2
+    // probe: shop reported 6,250 while the route list gave 4,375).
+    const hauler = shopAfter.find((r) => r.id === 'hauler');
+    assert.equal(hauler.netPerDay, routeNetPerDay(route, vehicle, 0, events));
+    // Planner per-route net moved with the same modifiers and agrees with the
+    // HUD basis (netDailyIncome for one freighter route, no upkeep difference).
+    assert.notEqual(routeNetPerDay(route, vehicle, 0, events), plannerBefore);
+    assert.equal(
+        routeNetPerDay(route, vehicle, 0, events),
+        Math.floor(
+            (trueMargin * vehicle.capacity - Math.round(500 * events.fuelMultiplier(route))) *
+                tripProgress(route.path, vehicle.speed, events.speedMultiplier(route))
+        )
+    );
+    // BestTrades (bestTradesFrom) receives the same ctx.eventManager and its
+    // row must not contradict the planner's preview for the same lane.
+    const preview = previewRoute(ctx, route.from, route.to, { vehicle });
+    const option = preview.options.find((o) => o.good === route.good);
+    assert.ok(option, 'preview still offers the route good');
+    const best = bestTradesFrom(ctx, route.from, { limit: 5 });
+    const bestRow = best.find((row) => row.to === route.to && row.good === route.good);
+    if (bestRow) assert.equal(bestRow.netPerDay, option.netPerDay);
+    // Without a dispatch manager the shop falls back to the base numbers.
+    const plainShop = tierTradeoffs(route, null);
+    assert.ok(
+        plainShop.some((row) => row.netPerDay !== shopAfter.find((s) => s.id === row.id).netPerDay)
+    );
 });

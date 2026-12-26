@@ -340,7 +340,7 @@ export class UIManager {
         }
         if (!readout) return;
         const route = this.comparisonRoute();
-        const rows = tierTradeoffs(route);
+        const rows = tierTradeoffs(route, this.eventManager ?? null);
         const net = (row) => `${row.netPerDay >= 0 ? '+' : ''}${this.formatNumber(row.netPerDay)}`;
         const compact = (value) => `${Math.floor(value / 1000)}k`;
         readout.innerHTML = rows

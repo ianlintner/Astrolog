@@ -1,7 +1,7 @@
 // AssetPanels.js - renders the lower, collapsible asset and rival sections.
 // Extracted from UIManager without behaviour changes; ctx is the UIManager,
 // which owns the game managers these views read from.
-import { eventAccessors, fuelCost, tripDays } from './Economy.js';
+import { eventAccessors, fuelCost, tripDays, trueMargin } from './Economy.js';
 import { confirmAction, toast } from './Notify.js';
 import { routeNetPerDay } from './Planner.js';
 import { getTier } from './VehicleTiers.js';
@@ -23,15 +23,23 @@ export function renderRouteList(ctx) {
         const vehicle = ctx.vehicleManager.getVehicle(route.vehicleId);
         const events = eventAccessors(route, ctx.eventManager);
         const tripLength = tripDays(route.path, events.speed);
+        // Same payout as deliveryProfit: warehouse bonus at both ends, floored.
+        const warehouseBonus =
+            ((ctx.gameState?.getWarehouseCount?.(route.from) ?? 0) +
+                (ctx.gameState?.getWarehouseCount?.(route.to) ?? 0)) *
+            0.1;
         // Same true integer margin netDailyIncome uses (base profit x pressure x
         // dispatch modifiers); effectiveProfit is that same number once refreshed.
-        const margin = ctx.marketPressure?.margin
-            ? ctx.marketPressure.margin(route)
-            : Math.floor((route?.effectiveProfit ?? route?.profit ?? 0) * events.margin);
+        // The cached/true margin is the single source every surface reads
+        // (MarketPressure.apply writes it before any updateAll); marketPressure
+        // may be absent or a bare stub in tests, so use the economy helper.
+        const margin = trueMargin(route, ctx.eventManager);
         // One accounting basis for all three surfaces: route list, planner and
         // HUD Daily Income all derive from the same effective margin, fuel and
         // speed multipliers.
-        const net = margin * vehicle.capacity - fuelCost(route.path, events.fuel);
+        const net =
+            Math.floor(margin * vehicle.capacity * (1 + warehouseBonus)) -
+            fuelCost(route.path, events.fuel);
         const marginText =
             margin === route.profit
                 ? `${margin}cr/unit`
@@ -52,7 +60,7 @@ export function renderRouteList(ctx) {
                 <span class="${profitClass}">Net/day: ${routeNetPerDay(
                     route,
                     vehicle,
-                    0,
+                    warehouseBonus,
                     ctx.eventManager,
                     margin
                 )} cr</span><br>

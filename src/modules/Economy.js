@@ -55,6 +55,20 @@ export function eventAccessors(route, eventManager = null) {
     };
 }
 
+// True margin for a route under the dispatch modifiers. MarketPressure.apply
+// caches the already-multiplied margin on `effectiveProfit`, so a cached route
+// is read as-is (never multiplied twice); a bare route (no cache) gets the
+// dispatch multiplier once here. A rival's route is never modified
+// (Events.applies), so its multiplier is 1 and this equals its margin.
+export function trueMargin(route, eventManager = null) {
+    if (Number.isFinite(route?.effectiveProfit))
+        return Math.max(1, Math.floor(route.effectiveProfit));
+    return Math.max(
+        1,
+        Math.floor((route?.profit ?? 0) * eventAccessors(route, eventManager).margin)
+    );
+}
+
 export function deliveryProfit(route, vehicle, warehouseBonus = 0) {
     return Math.floor(routeMargin(route) * vehicle.capacity * (1 + warehouseBonus));
 }
@@ -84,10 +98,13 @@ export function netDailyIncome(routes, vehicles, tradeRights = 0, eventManager =
         const vehicle = vehicles.find((v) => v.id === route.vehicleId);
         if (!vehicle) continue;
         const events = eventAccessors(route, eventManager);
-        // routeMargin is the cached true margin (effectiveProfit already carries
-        // the dispatch multiplier via MarketPressure.apply); a route without that
-        // cache gets the dispatch multiplier once here.
-        const margin = route?.effectiveProfit ?? (route?.profit ?? 0) * events.margin;
+        // MarketPressure.apply already stamps the dispatch multiplier onto
+        // effectiveProfit, so trueMargin multiplies only an uncached margin and
+        // never squares the dispatch. This formula is the same one the planner,
+        // route list and tier shop use.
+        // netDailyIncome is the no-warehouse-bonus basis the HUD, planner and
+        // headless sim all use: floor((margin x capacity - fuel) x per-day).
+        const margin = trueMargin(route, eventManager);
         const tripsPerDay = tripProgress(route.path, vehicle.speed, events.speed);
         income += (margin * vehicle.capacity - fuelCost(route.path, events.fuel)) * tripsPerDay;
     }

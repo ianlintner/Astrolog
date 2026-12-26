@@ -231,10 +231,14 @@ function greedyTurn(world) {
             DEFAULT_TIER,
             gameState.credits - GREEDY.cashBuffer
         );
-        const tier = candidate ? pickTier(gameState.credits, GREEDY.cashBuffer, candidate) : null;
+        const tier = candidate
+            ? pickTier(gameState.credits, GREEDY.cashBuffer, candidate, world.eventManager)
+            : null;
         // A freighter is only worth buying if its own tier earns more than the
         // daily upkeep that every owned freighter pays.
-        const earnsItsKeep = tier && tierDailyNet(candidate, tier) > BALANCE.dailyUpkeepPerVehicle;
+        const earnsItsKeep =
+            tier &&
+            tierDailyNet(candidate, tier, world.eventManager) > BALANCE.dailyUpkeepPerVehicle;
         if (
             tier &&
             earnsItsKeep &&
@@ -268,25 +272,14 @@ function greedyTurn(world) {
     }
 }
 
-// A scripted player answers each dispatch. `idle` always takes the free B.
+// A scripted player answers each dispatch. `idle` always takes the free B;
+// `greedy` buys A only when the reserve survives the cost AND the dispatch is
+// one the charter can use (see greedyEventChoice).
 function answerEvent(world, policy) {
     const events = world.eventManager;
     if (!events?.pendingEvent) return;
-    const event = events.pendingEvent;
-    const costA = event.choices.find((c) => c.key === 'A')?.cost ?? Infinity;
-    const touching = activePlayerRoutes(world).filter(
-        (r) =>
-            r.to === event.target.systemId ||
-            r.from === event.target.systemId ||
-            (r.path ?? []).includes(event.target.systemId)
-    ).length;
-    const worthwhile =
-        event.id === 'trade_boom' ||
-        event.id === 'fuel_subsidy' ||
-        (event.id === 'solar_storm' && touching >= 1) ||
-        (event.id === 'emergency_medical' && world.gameState.getTotalDepots() < 6);
-    const affordable = costA <= world.gameState.credits - BALANCE.aiFleetReserve;
-    const choice = policy === 'greedy' && affordable && worthwhile ? 'A' : 'B';
+    const choice = policy === 'greedy' ? greedyEventChoice(world) : policy === 'idle' ? 'B' : null;
+    if (!choice) return;
     const result = events.resolveChoice(choice, world);
     if (result.ok) world.marketPressure.reapply();
 }

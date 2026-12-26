@@ -1,7 +1,14 @@
 // Planner.js - pure, DOM-free route planner model. Predicts a route's economics
 // exactly as RouteManager will run them (shared maths from Economy.js), so the
 // map planner and "Best trades" UI never duplicate game rules.
-import { eventAccessors, fuelCost, netPerTrip, tripDays, tripProgress } from './Economy.js';
+import {
+    eventAccessors,
+    fuelCost,
+    netPerTrip,
+    trueMargin,
+    tripDays,
+    tripProgress,
+} from './Economy.js';
 import { DEFAULT_TIER } from './VehicleTiers.js';
 
 // The stand-in freighter used when none is idle (matches VehicleManager's default).
@@ -37,17 +44,12 @@ export function routeNetPerDay(
     marginOverride = null
 ) {
     const events = eventAccessors(route, eventManager);
-    // A cached route margin (effectiveProfit, written by MarketPressure.apply)
-    // already carries the dispatch multiplier; only a bare profit needs it.
-    const base =
-        marginOverride ??
-        route?.effectiveProfit ??
-        Math.floor((route?.profit ?? 0) * events.margin);
-    const profit = Math.floor(base * vehicle.capacity * (1 + warehouseBonus));
-    return Math.floor(
-        (profit - fuelCost(route.path, events.fuel)) *
-            tripProgress(route.path, vehicle.speed, events.speed)
-    );
+    // One true margin (cached or bare) and one floored gross, exactly like
+    // deliveryProfit in Route.processRoutes; then fuel and trip progress.
+    const margin = marginOverride ?? trueMargin(route, eventManager);
+    const gross = Math.floor(margin * vehicle.capacity * (1 + warehouseBonus));
+    const fuel = fuelCost(route.path, events.fuel);
+    return Math.floor((gross - fuel) * tripProgress(route.path, vehicle.speed, events.speed));
 }
 
 // Unrounded per-route income on the same basis as netDailyIncome (no warehouse
