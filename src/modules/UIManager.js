@@ -149,6 +149,9 @@ export class UIManager {
                 const detail = view.description
                     ? `<small class="event-effect">${UIManager.escapeHtml(view.description)}</small>`
                     : '';
+                const note = view.note
+                    ? `<small class="event-note">${UIManager.escapeHtml(view.note)}</small>`
+                    : '';
                 return `<button type="button" class="event-choice" data-event-choice="${UIManager.escapeHtml(view.key)}" ${
                     view.disabled ? 'disabled' : ''
                 } aria-disabled="${view.disabled}">
@@ -157,7 +160,7 @@ export class UIManager {
                     )}</strong><span class="event-cost">${UIManager.escapeHtml(
                         view.costText
                     )}</span></span>
-                    ${detail}<small class="event-note">${UIManager.escapeHtml(view.note)}</small>
+                    ${detail}${note}
                 </button>`;
             })
             .join('');
@@ -688,10 +691,12 @@ export class UIManager {
                 String(Math.floor(value)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
             const description = choice.description ?? '';
             const price = cost > 0 ? `${format(cost)} cr` : '0 cr';
-            const effect = description || (key === 'B' ? 'Free action — always available' : '');
+            // The effect and the cost have their own lines; the note only adds what they do not say.
             const note = unaffordable
                 ? `Requires ${format(cost)} cr — you have ${format(Math.max(0, cursor))} cr`
-                : `${effect}${effect ? ' · ' : ''}${cost > 0 ? `costs ${price}` : 'free'}`;
+                : key === 'B' && !description
+                  ? 'Free action — always available'
+                  : '';
             return {
                 key,
                 label: choice.label ?? '',

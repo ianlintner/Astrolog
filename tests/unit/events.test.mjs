@@ -19,7 +19,8 @@ import { StarSystemManager } from '../../src/modules/StarSystem.js';
 import { VehicleManager } from '../../src/modules/Vehicle.js';
 import { AICompetitorManager } from '../../src/modules/AICompetitor.js';
 import { tierTradeoffs } from '../../src/modules/TierBuyPanel.js';
-import { tierDailyNet } from '../../src/modules/VehicleTiers.js';
+import { RoutePlannerPanel } from '../../src/modules/RoutePlannerPanel.js';
+import { UIManager } from '../../src/modules/UIManager.js';
 
 function system(id, exportsList = [], importsList = [], population = 100) {
     return {
@@ -359,7 +360,7 @@ test('route list, planner and HUD agree on Net/day under an active dispatch', ()
     const trueMargin = marketPressure.margin(route);
     assert.equal(trueMargin, route.effectiveProfit);
     assert.match(container.innerHTML, new RegExp(`Margin: ${trueMargin}cr/unit`));
-    assert.match(container.innerHTML, new RegExp(`Net/day: 2550 cr`));
+    assert.match(container.innerHTML, new RegExp(`Net/day: ${plannedAfter} cr`));
     // The list must print the un-squared margin and a net/day that agrees with
     // the planner: margin x capacity - fuel, no second dispatch multiplier.
     assert.doesNotMatch(container.innerHTML, new RegExp(`Margin: ${trueMargin * 1.4}cr/unit`));
@@ -523,18 +524,10 @@ test('same-day margin, speed and fuel sync across economy helpers', () => {
             tripProgress(route.path, vehicle.speed, events.speedMultiplier(route)) -
             1500 * vehicles.length
     );
-    // Effective margin, the printed margin and the payout all agree: Daily
-    // Income (net) = floor((margin x capacity - fuel) x per-day) - upkeep.
-    console.log(
-        'DBG3',
-        route.effectiveProfit,
-        events === marketPressure.eventManager,
-        events.marginMultiplier(route),
-        netDailyIncome([route], vehicles, 0, events)
-    );
     assert.equal(netDailyIncome(routeManager.routes, vehicles, 0, events), expected);
     assert.equal(tripDays(route.path, 0.7), 2.9);
 });
+
 test('trade_boom targets any reachable non-Luxury importer, not only owned depots', () => {
     const world = fixture();
     // System 2 imports food and is reachable from depot 0; system 1 (owned
@@ -939,4 +932,61 @@ test('freighter shop, planner summary and BestTrades apply storm speed and fuel 
     assert.ok(
         plainShop.some((row) => row.netPerDay !== shopAfter.find((s) => s.id === row.id).netPerDay)
     );
+});
+
+test('planner panel summary shows storm speed, fuel rebate and margin from the dispatch', () => {
+    const world = fixture();
+    const { events, routeManager, marketPressure } = world;
+    const route = routeManager.routes[0];
+    const html = () => {
+        const originalDocument = globalThis.document;
+        globalThis.document = { getElementById: () => null, addEventListener: () => {} };
+        try {
+            const panel = new RoutePlannerPanel({ ctx: { ...world, eventManager: events } });
+            Object.assign(panel, { fromId: route.from, toId: route.to, goodId: route.good });
+            return panel.renderPreview().html;
+        } finally {
+            globalThis.document = originalDocument;
+        }
+    };
+    const summary = (text) => text.match(/<p id="plan-summary">(.*?)<\/p>/s)[1];
+    const before = summary(html());
+    assert.match(before, new RegExp(`${tripDays(route.path)} days/trip · fuel 500cr/trip$`));
+
+    events.addModifier({
+        id: 'storm-fuel',
+        eventId: 'solar_storm',
+        category: 'storm',
+        isStorm: true,
+        scope: 'all',
+        systemId: route.to,
+        goodId: null,
+        marginMultiplier: 0.85,
+        speedMultiplier: 0.7,
+        fuelMultiplier: 0.65,
+        label: 'storm + fuel rebate',
+        expiresDay: 100,
+    });
+    marketPressure.reapply();
+    const after = summary(html());
+    assert.ok(after.includes(`${tripDays(route.path, 0.7)} days/trip · fuel 325cr/trip`), after);
+    assert.ok(after.includes('Dispatch: speed ×0.7 · fuel ×0.65 · margin ×0.85'), after);
+});
+
+test('a dispatch choice states its effect once, and says what is missing when unaffordable', () => {
+    const choices = [
+        { key: 'A', label: 'Sign', cost: 12000, description: '-35% fuel for 18 days.' },
+        { key: 'B', label: 'Rebate', cost: 0, description: 'Free: rebate paid now.' },
+    ];
+    for (const view of UIManager.eventChoiceViews(choices, 50000)) {
+        assert.equal(view.note, '', `${view.key} must not repeat its effect or cost`);
+        assert.equal(view.disabled, false);
+    }
+    const [a, b] = UIManager.eventChoiceViews(choices, 100);
+    assert.equal(a.disabled, true);
+    assert.match(a.note, /^Requires 12.000 cr — you have 100 cr$/);
+    assert.equal(b.disabled, false);
+    // A choice without effect text still tells the player B is always there.
+    const [bare] = UIManager.eventChoiceViews([{ key: 'B', label: 'Skip' }], 0);
+    assert.match(bare.note, /always available/);
 });
