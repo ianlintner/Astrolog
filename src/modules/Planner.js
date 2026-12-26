@@ -1,13 +1,7 @@
 // Planner.js - pure, DOM-free route planner model. Predicts a route's economics
 // exactly as RouteManager will run them (shared maths from Economy.js), so the
 // map planner and "Best trades" UI never duplicate game rules.
-import {
-    eventAccessors,
-    fuelCost,
-    netPerTrip,
-    tripDays,
-    tripProgress,
-} from './Economy.js';
+import { eventAccessors, fuelCost, netPerTrip, tripDays, tripProgress } from './Economy.js';
 import { DEFAULT_TIER } from './VehicleTiers.js';
 
 // The stand-in freighter used when none is idle (matches VehicleManager's default).

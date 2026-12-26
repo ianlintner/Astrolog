@@ -168,7 +168,8 @@ export class UIManager {
         }
         this.setBackgroundInert(true);
         // Move focus into the dialog (first enabled choice) whenever it opens.
-        if (!wasOpen || !modal.contains(document.activeElement)) {
+        // B is always enabled; A may be disabled when credits are short.
+        if (!wasOpen) {
             const first = container.querySelector('[data-event-choice]:not([disabled])');
             first?.focus?.({ preventScroll: true });
         }

@@ -242,26 +242,22 @@ class Game {
         if (this.charter.hasEnded && !this.charter.continued) {
             this.uiManager.showCharterOverlay(this.charter, this.readBestResult());
         }
-        // Re-sync the day timer now that the UI manager knows whether the
-        // result overlay or a restored pending dispatch is open.
-        this.syncDayClock();
-
-        // Start game loop
-        this.lastTime = Date.now();
-        this.gameLoop();
-
         // Day-cycle timing is purely visual: the 5000 ms tick and the day
         // logic stay unchanged. `dayStartedAt` anchors the interpolation and
         // `frozenDayProgress` holds the value while the charter overlay pauses.
         this.dayStartedAt = this.lastTime;
         this.frozenDayProgress = null;
-
-        // Start day cycle (every 5 seconds = 1 day). The timer is cleared, not
-        // just ignored, while a dispatch or the charter result overlay pauses
-        // the clock, so no queued tick can land right after a choice. The pause
-        // state was already synced above, once the UI knew what was open.
         this.dayCycleTimer = null;
-        if (!this.dayTimerPaused) this.startDayClock();
+        this.dayTimerPaused = false;
+        // Re-sync the day timer now that the UI manager knows whether the
+        // result overlay, a restored pending dispatch or nothing is open.
+        // `syncDayClock()` is the single owner of the pause flag and timer.
+        this.syncDayClock();
+
+        // Start the game loop after the clock is armed so a paused restore
+        // never schedules a day tick.
+        this.lastTime = Date.now();
+        this.gameLoop();
 
         // Auto-save every 30 seconds
         this.autoSaveInterval = setInterval(() => this.saveGame(), 30000);
@@ -418,32 +414,54 @@ class Game {
 
     startDayClock() {
         if (this.dayCycleTimer) return;
-        this.dayCycleTimer = setInterval(() => this.advanceDay(), DAY_MS);
+        this.dayClockToken = (this.dayClockToken ?? 0) + 1;
+        const token = this.dayClockToken;
+        this.dayCycleTimer = setTimeout(() => this.onDayTick(token), DAY_MS);
     }
 
     stopDayClock() {
         if (!this.dayCycleTimer) return;
-        clearInterval(this.dayCycleTimer);
+        clearTimeout(this.dayCycleTimer);
         this.dayCycleTimer = null;
     }
 
-    // Keep the interval aligned with the pause state. Pausing stops the timer
-    // outright; resuming starts a fresh full interval from now, so the next day
-    // lands a full 5 s after the choice that resumed the clock.
+    // One day per tick. A tick that opens a pause (charter result overlay or a
+    // Galactic Dispatch) clears the timer from inside the callback; the resume
+    // path in syncDayClock() then schedules the next tick. A tick that leaves
+    // the clock running chains a fresh timer from the callback, so the pause
+    // check always sits between ticks instead of inside an interval callback
+    // whose clear/re-arm would be invisible to a fake clock.
+    onDayTick(token) {
+        if (token !== this.dayClockToken) return;
+        this.dayCycleTimer = null;
+        this.advanceDay();
+        if (token !== this.dayClockToken) return;
+        if (this.dayCycleTimer || this.isClockPaused()) return;
+        this.startDayClock();
+    }
+
+    // Keep the timer aligned with the pause state. Pausing clears it outright;
+    // resuming starts a fresh full interval from now, so the next day lands a
+    // full 5 s after the choice that resumed the clock.
     syncDayClock() {
         const paused = this.isClockPaused();
-        if (paused === this.dayTimerPaused) {
-            if (!paused && !this.dayCycleTimer) this.startDayClock();
+        if (paused) {
+            // Always clear while paused: a timer armed just before the modal
+            // opened must not fire, and a stale handle must not mask the pause.
+            if (this.dayTimerPaused !== true || this.dayCycleTimer) {
+                this.dayTimerPaused = true;
+                this.stopDayClock();
+                this.frozenDayProgress = null;
+            }
             return;
         }
-        this.dayTimerPaused = paused;
-        if (paused) {
+        if (this.dayTimerPaused || !this.dayCycleTimer) {
+            this.dayTimerPaused = false;
             this.stopDayClock();
-        } else {
             this.startDayClock();
             this.dayStartedAt = Date.now();
+            this.frozenDayProgress = null;
         }
-        this.frozenDayProgress = null;
     }
 
     advanceDay() {
@@ -506,6 +524,10 @@ class Game {
         }
         this.marketPressure.reapply();
         this.uiManager.updateAll();
+        // The phone drawer repeats the credits/day readout; a dispatch choice
+        // pays out (or spends) and grants depots on the spot, so it must
+        // refresh on the same day too.
+        this.updateDrawerSummary();
         this.saveGame();
         // Resume the day clock: a fresh full interval and a full visual day.
         this.syncDayClock();

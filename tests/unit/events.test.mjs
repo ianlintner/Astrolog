@@ -528,7 +528,10 @@ test('trade_boom targets any reachable non-Luxury importer, not only owned depot
         seen.add(event.target.systemId);
     }
     assert.ok(seen.has(2) || seen.has(1), 'boom targets a reachable importer');
-    assert.ok([...seen].every((id) => [1, 2].includes(id)), 'never targets a non-importer');
+    assert.ok(
+        [...seen].every((id) => [1, 2].includes(id)),
+        'never targets a non-importer'
+    );
     // With no reachable importer at all, the fallback is any non-Luxury importer.
     const isolated = fixture();
     isolated.starSystemManager.hyperLanes = [];
@@ -675,7 +678,10 @@ test('restore() validates and caps saved dispatch state', () => {
         pendingEvent: {
             id: 'trade_boom',
             target: { systemId: 1, goodId: 'minerals' },
-            choices: [{ key: 'A', cost: 1 }, { key: 'B', cost: -500 }],
+            choices: [
+                { key: 'A', cost: 1 },
+                { key: 'B', cost: -500 },
+            ],
             offeredDay: 14,
         },
         activeModifiers: [
