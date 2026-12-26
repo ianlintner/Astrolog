@@ -14,7 +14,7 @@
 import { pathToFileURL } from 'node:url';
 import { BALANCE, CHARTERS, getCharter } from '../src/modules/balance.js';
 import { Charter } from '../src/modules/Charter.js';
-import { MarketPressure, netPerTrip, tripProgress } from '../src/modules/Economy.js';
+import { MarketPressure, eventAccessors, fuelCost, tripProgress } from '../src/modules/Economy.js';
 import { AICompetitorManager } from '../src/modules/AICompetitor.js';
 import { GameState } from '../src/modules/GameState.js';
 import { Random } from '../src/modules/Random.js';
@@ -29,6 +29,7 @@ import {
     tierMix,
 } from '../src/modules/VehicleTiers.js';
 import { advanceWorldDay, startNewWorld } from '../src/modules/World.js';
+import { EventManager } from '../src/modules/Events.js';
 
 export const DEFAULT_SEEDS = 20;
 export const POLICIES = ['idle', 'greedy'];
@@ -86,7 +87,10 @@ export function createWorld(seed, charterId = 'standard') {
         random,
         marketPressure
     );
+    const eventManager = new EventManager(seed);
     routeManager.aiCompetitorManager = aiCompetitorManager;
+    routeManager.eventManager = eventManager;
+    marketPressure.eventManager = eventManager;
     marketPressure.sourceFns = [
         () => routeManager.routes,
         () => aiCompetitorManager.aiPlayers.flatMap((ai) => ai.routes),
@@ -100,6 +104,7 @@ export function createWorld(seed, charterId = 'standard') {
         routeManager,
         aiCompetitorManager,
         marketPressure,
+        eventManager,
         charter: new Charter({ charterId }),
     };
     startNewWorld(world);
@@ -175,17 +180,25 @@ export function bestAvailableRoute(world, vehicle, budget) {
                 const outlay = depotsNeeded * BALANCE.depotCost;
                 if (outlay > budget) continue;
 
-                // Only the hop count matters to the maths, so a stand-in path is enough.
+                // The real BFS path: dispatch modifiers are keyed on the systems
+                // a route touches (origin, destination, intermediate hops).
+                const path = starSystemManager.findPath(from.id, to.id);
+                if (!path) continue;
                 const candidate = {
                     from: from.id,
                     to: to.id,
                     good: exp.id,
                     profit: imp.price - exp.price,
-                    path: new Array(reach.get(to.id) + 1),
+                    path,
                 };
                 candidate.effectiveProfit = marketPressure.margin(candidate);
+                // Rank with the same dispatch modifiers the route will be paid
+                // under: storm speed, fuel rebate and margin multipliers.
+                const events = eventAccessors(candidate, world.eventManager);
+                const margin = candidate.effectiveProfit;
                 const netPerDay =
-                    netPerTrip(candidate, vehicle) * tripProgress(candidate.path, vehicle.speed);
+                    (margin * vehicle.capacity - fuelCost(path, events.fuel)) *
+                    tripProgress(path, vehicle.speed, events.speed);
                 if (netPerDay > 0 && (!best || netPerDay > best.netPerDay)) {
                     best = {
                         from: from.id,
@@ -218,10 +231,14 @@ function greedyTurn(world) {
             DEFAULT_TIER,
             gameState.credits - GREEDY.cashBuffer
         );
-        const tier = candidate ? pickTier(gameState.credits, GREEDY.cashBuffer, candidate) : null;
+        const tier = candidate
+            ? pickTier(gameState.credits, GREEDY.cashBuffer, candidate, world.eventManager)
+            : null;
         // A freighter is only worth buying if its own tier earns more than the
         // daily upkeep that every owned freighter pays.
-        const earnsItsKeep = tier && tierDailyNet(candidate, tier) > BALANCE.dailyUpkeepPerVehicle;
+        const earnsItsKeep =
+            tier &&
+            tierDailyNet(candidate, tier, world.eventManager) > BALANCE.dailyUpkeepPerVehicle;
         if (
             tier &&
             earnsItsKeep &&
@@ -255,6 +272,40 @@ function greedyTurn(world) {
     }
 }
 
+// A scripted player answers each dispatch. `idle` always takes the free B;
+// `greedy` buys A only when the reserve survives the cost AND the dispatch is
+// one the charter can use (see greedyEventChoice).
+function answerEvent(world, policy) {
+    const events = world.eventManager;
+    if (!events?.pendingEvent) return;
+    const choice = policy === 'greedy' ? greedyEventChoice(world) : policy === 'idle' ? 'B' : null;
+    if (!choice) return;
+    const result = events.resolveChoice(choice, world);
+    if (result.ok) world.marketPressure.reapply();
+}
+
+// The greedy policy's answer ('A' or 'B') for the pending dispatch, as the
+// card contract states it: buy A only when the reserve survives the cost AND
+// the dispatch is one the charter can use.
+export function greedyEventChoice(world) {
+    const event = world.eventManager?.pendingEvent;
+    if (!event) return 'B';
+    const costA = event.choices.find((c) => c.key === 'A')?.cost ?? Infinity;
+    const touching = activePlayerRoutes(world).filter(
+        (r) =>
+            r.to === event.target.systemId ||
+            r.from === event.target.systemId ||
+            (r.path ?? []).includes(event.target.systemId)
+    ).length;
+    const worthwhile =
+        event.id === 'trade_boom' ||
+        event.id === 'fuel_subsidy' ||
+        (event.id === 'solar_storm' && touching >= 1) ||
+        (event.id === 'emergency_medical' && world.gameState.getTotalDepots() < 6);
+    const affordable = costA <= world.gameState.credits - BALANCE.aiFleetReserve;
+    return affordable && worthwhile ? 'A' : 'B';
+}
+
 const POLICY_TURNS = {
     idle: () => {},
     greedy: greedyTurn,
@@ -275,6 +326,10 @@ export function playCharter(seed, policy, charterId = 'standard') {
         advanceWorldDay(world);
         peakCredits = Math.max(peakCredits, gameState.credits);
         charter.check(gameState, world.routeManager.getActiveRoutes().length);
+        if (charter.isRunning && world.eventManager.shouldTrigger(gameState.day, charter)) {
+            world.eventManager.triggerEvent(world);
+            answerEvent(world, policy);
+        }
         if (charter.isRunning && gameState.day % GREEDY.actEveryDays === 1) turn(world);
     }
 
@@ -299,6 +354,7 @@ export function playCharter(seed, policy, charterId = 'standard') {
             (sum, ai) => sum + ai.routes.filter((r) => r.active).length,
             0
         ),
+        eventsResolved: world.eventManager.resolvedCount,
         tierMix: {
             player: tierMix(world.vehicleManager.vehicles),
             rivals: tierMix(world.aiCompetitorManager.aiPlayers.flatMap((ai) => ai.vehicles)),
@@ -339,6 +395,8 @@ export function summarize(runs) {
         medianFinalCredits: median(runs.map((r) => r.credits)),
         bankruptcies: runs.filter((r) => r.bankrupt).length,
         medianRivalRoutes: median(runs.map((r) => r.rivalRoutes)),
+        medianEventsResolved: median(runs.map((r) => r.eventsResolved ?? 0)),
+        minEventsResolved: runs.length ? Math.min(...runs.map((r) => r.eventsResolved ?? 0)) : 0,
         tierMix: { player: sumTierMix(runs, 'player'), rivals: sumTierMix(runs, 'rivals') },
     };
 }
@@ -386,6 +444,24 @@ export function simulate({
 // A single-report call keeps the original standard behaviour; a multi-charter
 // report from the default run checks standard with CHECK_BANDS and express with
 // EXPRESS_BANDS, plus the cross-charter "harder but not impossible" comparison.
+export const MIN_EVENTS = Object.freeze({ standard: 3, express: 2 });
+
+// Every policy in a report must resolve the minimum median number of
+// dispatches for its charter (Standard 3, Express 2).
+export function eventFloorFailures(report, charterId) {
+    // A minimal fixture may omit the charter id; it is then a standard report.
+    const minEvents = MIN_EVENTS[charterId ?? 'standard'] ?? 0;
+    const failures = [];
+    for (const [name, summary] of Object.entries(report.policies ?? {})) {
+        if ((summary.medianEventsResolved ?? 0) < minEvents) {
+            failures.push(
+                `${name} resolves median ${summary.medianEventsResolved} dispatches, need >= ${minEvents}`
+            );
+        }
+    }
+    return failures;
+}
+
 export function checkReport(report, bands = CHECK_BANDS, expressBands = EXPRESS_BANDS) {
     if (report.charters) {
         const standard = report.charters.find((r) => r.charter.id === 'standard');
@@ -408,6 +484,7 @@ export function checkReport(report, bands = CHECK_BANDS, expressBands = EXPRESS_
     }
     const failures = [];
     const { idle, greedy } = report.policies;
+    failures.push(...eventFloorFailures(report, report.charter?.id));
 
     if (idle) {
         const lossRate = 1 - idle.winRate;
@@ -444,6 +521,7 @@ export function checkReport(report, bands = CHECK_BANDS, expressBands = EXPRESS_
 export function checkExpressReport(report, bands = EXPRESS_BANDS, standardGreedyWinRate = null) {
     const failures = [];
     const { idle, greedy } = report.policies;
+    failures.push(...eventFloorFailures(report, 'express'));
     if (idle) {
         const lossRate = 1 - idle.winRate;
         if (lossRate < bands.idleMinLossRate) {
@@ -484,7 +562,15 @@ function formatTable(report) {
         return report.charters.map(formatTable).join('\n\n');
     }
     const rows = [
-        ['policy', 'win rate', 'median win day', 'median final cr', 'bankruptcies', 'rival routes'],
+        [
+            'policy',
+            'win rate',
+            'median win day',
+            'median final cr',
+            'bankruptcies',
+            'rival routes',
+            'events',
+        ],
         ...Object.entries(report.policies).map(([name, s]) => [
             name,
             `${pct(s.winRate)} (${s.wins}/${s.seeds})`,
@@ -492,6 +578,7 @@ function formatTable(report) {
             String(s.medianFinalCredits),
             String(s.bankruptcies),
             String(s.medianRivalRoutes),
+            String(s.medianEventsResolved ?? 0),
         ]),
     ];
     const widths = rows[0].map((_, col) => Math.max(...rows.map((row) => row[col].length)));

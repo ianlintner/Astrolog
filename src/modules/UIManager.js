@@ -61,6 +61,147 @@ export class UIManager {
     }
 
     // The map route planner (RoutePlannerPanel) re-reads live state on every UI refresh.
+    setEventManager(eventManager, onChoice = null) {
+        this.eventManager = eventManager;
+        this.onEventChoice = onChoice;
+        this.setupEventModal();
+        this.renderEventModal();
+    }
+
+    isEventModalOpen() {
+        const modal = document.getElementById('event-modal');
+        return !!modal && modal.classList.contains('open');
+    }
+
+    setupEventModal() {
+        const modal = document.getElementById('event-modal');
+        if (!modal || this.eventModalWired) return;
+        this.eventModalWired = true;
+        modal.addEventListener('click', (event) => {
+            const button = event.target.closest('[data-event-choice]');
+            if (!button || button.disabled) return;
+            this.onEventChoice?.(button.dataset.eventChoice);
+        });
+        // Keep keyboard focus inside the dialog while it is open.
+        modal.addEventListener('keydown', (event) => {
+            if (event.key !== 'Tab') return;
+            const buttons = [...modal.querySelectorAll('[data-event-choice]:not([disabled])')];
+            if (!buttons.length) return;
+            const first = buttons[0];
+            const last = buttons[buttons.length - 1];
+            const current = document.activeElement;
+            if (!buttons.includes(current)) {
+                event.preventDefault();
+                first.focus();
+            } else if (event.shiftKey && current === first) {
+                event.preventDefault();
+                last.focus();
+            } else if (!event.shiftKey && current === last) {
+                event.preventDefault();
+                first.focus();
+            }
+        });
+    }
+
+    // Everything behind the dispatch dialog is inert while it is open: the
+    // game container and the fixed Help/Mute buttons cannot be focused,
+    // clicked or tabbed to. #event-modal sits above them (z-index).
+    setBackgroundInert(open) {
+        const background = ['game-container', 'help-button', 'btn-mute', 'toasts'];
+        for (const id of background) {
+            const element = document.getElementById(id);
+            if (!element) continue;
+            if (open) {
+                element.setAttribute('inert', '');
+                element.setAttribute('aria-hidden', 'true');
+            } else {
+                element.removeAttribute('inert');
+                element.removeAttribute('aria-hidden');
+            }
+        }
+        document.body?.classList?.toggle('event-modal-open', !!open);
+    }
+
+    renderEventModal() {
+        const modal = document.getElementById('event-modal');
+        if (!modal) return;
+        const event = this.eventManager?.pendingEvent;
+        const open = !!event;
+        const wasOpen = modal.classList.contains('open');
+        modal.classList.toggle('open', open);
+        if (!open) {
+            if (wasOpen) this.setBackgroundInert(false);
+            this.eventWasOpen = false;
+            return;
+        }
+        const day = this.gameState.day;
+        document.getElementById('event-kicker').textContent = `GALACTIC DISPATCH · DAY ${day}`;
+        document.getElementById('event-title').textContent = event.title;
+        document.getElementById('event-description').textContent = event.description;
+        const targetParts = [`system ${event.systemId}`];
+        if (event.goodId != null) targetParts.push(String(event.goodId));
+        if (event.target?.systemName)
+            targetParts[0] = `${event.target.systemName} (#${event.systemId})`;
+        document.getElementById('event-target').textContent = `Target: ${targetParts.join(' · ')}`;
+        const container = document.getElementById('event-choices');
+        container.innerHTML = UIManager.eventChoiceViews(event.choices, this.gameState.credits)
+            .map((view) => {
+                const detail = view.description
+                    ? `<small class="event-effect">${UIManager.escapeHtml(view.description)}</small>`
+                    : '';
+                const note = view.note
+                    ? `<small class="event-note">${UIManager.escapeHtml(view.note)}</small>`
+                    : '';
+                return `<button type="button" class="event-choice" data-event-choice="${UIManager.escapeHtml(view.key)}" ${
+                    view.disabled ? 'disabled' : ''
+                } aria-disabled="${view.disabled}">
+                    <span class="event-choice-head"><strong>${UIManager.escapeHtml(
+                        view.label
+                    )}</strong><span class="event-cost">${UIManager.escapeHtml(
+                        view.costText
+                    )}</span></span>
+                    ${detail}${note}
+                </button>`;
+            })
+            .join('');
+        const error = document.getElementById('event-error');
+        if (!error.hidden) {
+            error.hidden = true;
+            error.textContent = '';
+        }
+        this.setBackgroundInert(true);
+        // Move focus into the dialog (first enabled choice) whenever it opens.
+        // B is always enabled; A may be disabled when credits are short.
+        if (!wasOpen) {
+            const first = container.querySelector('[data-event-choice]:not([disabled])');
+            first?.focus?.({ preventScroll: true });
+        }
+        this.eventWasOpen = true;
+    }
+
+    showEventError(message) {
+        const error = document.getElementById('event-error');
+        if (!error) return;
+        error.textContent = message;
+        error.hidden = false;
+    }
+
+    renderEventChips() {
+        const container = document.getElementById('event-chips');
+        if (!container) return;
+        const beacons = this.eventManager?.getActiveBeacons() ?? [];
+        container.innerHTML = beacons
+            .map(
+                (b) =>
+                    `<span class="event-chip${b.isStorm ? ' storm' : ''}" title="${UIManager.escapeHtml(
+                        b.label
+                    )} until day ${Number.isFinite(b.expiresDay) ? b.expiresDay : 0}">${UIManager.escapeHtml(
+                        b.label
+                    )} · D${Number.isFinite(b.expiresDay) ? b.expiresDay : 0}</span>`
+            )
+            .join('');
+    }
+
     setPlanner(planner) {
         this.planner = planner;
         this.refreshTierPanel();
@@ -202,7 +343,7 @@ export class UIManager {
         }
         if (!readout) return;
         const route = this.comparisonRoute();
-        const rows = tierTradeoffs(route);
+        const rows = tierTradeoffs(route, this.eventManager ?? null);
         const net = (row) => `${row.netPerDay >= 0 ? '+' : ''}${this.formatNumber(row.netPerDay)}`;
         const compact = (value) => `${Math.floor(value / 1000)}k`;
         readout.innerHTML = rows
@@ -436,6 +577,8 @@ export class UIManager {
     }
 
     updateAll() {
+        this.renderEventModal();
+        this.renderEventChips();
         // State-changing actions invalidate both trade searches; day changes are
         // handled by DayCache itself. updateSelectedSystemUI() then refreshes rows.
         this.bestTradesPanel?.invalidate();
@@ -450,6 +593,7 @@ export class UIManager {
     }
 
     updateStats() {
+        this.renderEventChips();
         const creditsValue = Math.floor(this.gameState.credits);
         const incomeValue = Math.floor(this.routeManager.calculateDailyIncome());
         const creditsEl = document.getElementById('credits');
@@ -532,6 +676,37 @@ export class UIManager {
 
     isCharterOverlayOpen() {
         return this.overlayOpen;
+    }
+
+    // DOM-free view of both dispatch choices: the trade-off in exact numbers.
+    // Choice B is always free (cost 0) and is never disabled, even when the
+    // player is in the red; only Choice A can be unaffordable.
+    static eventChoiceViews(choices, credits) {
+        const cursor = Number.isFinite(credits) ? credits : 0;
+        return (choices ?? []).map((choice) => {
+            const key = String(choice.key);
+            const cost = key === 'B' ? 0 : Number.isFinite(choice.cost) ? choice.cost : 0;
+            const unaffordable = key === 'A' && cost > cursor;
+            const format = (value) =>
+                String(Math.floor(value)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+            const description = choice.description ?? '';
+            const price = cost > 0 ? `${format(cost)} cr` : '0 cr';
+            // The effect and the cost have their own lines; the note only adds what they do not say.
+            const note = unaffordable
+                ? `Requires ${format(cost)} cr — you have ${format(Math.max(0, cursor))} cr`
+                : key === 'B' && !description
+                  ? 'Free action — always available'
+                  : '';
+            return {
+                key,
+                label: choice.label ?? '',
+                cost,
+                description,
+                costText: price,
+                disabled: unaffordable,
+                note,
+            };
+        });
     }
 
     // DOM-free helpers, unit-tested for ranked order and best-run wording.

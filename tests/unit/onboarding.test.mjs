@@ -147,14 +147,15 @@ describe('v4 -> v6 save migration', () => {
         assert.equal(result.charter.charterId, 'standard');
     });
 
-    test('a v6 save round-trips its express charter', () => {
+    test('a v6 save migrates to v7 and round-trips its express charter', () => {
         const saved = {
             version: 6,
             charter: { charterId: 'express', status: 'running', reason: null, continued: false },
             gameState: { credits: 1234, day: 7 },
         };
         const result = migrateSaveData(JSON.parse(JSON.stringify(saved)));
-        assert.equal(result.version, 6);
+        assert.equal(result.version, 7);
+        assert.ok(result.events, 'v6 saves gain an events state');
         assert.equal(result.charter.charterId, 'express');
         assert.equal(result.gameState.credits, 1234);
         assert.equal(result.gameState.day, 7);

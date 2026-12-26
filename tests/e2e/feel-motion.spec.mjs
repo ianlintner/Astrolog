@@ -53,15 +53,15 @@ test('freighter drawn position glides between day ticks without changing state',
     });
     expect(routeId, 'expected to create a player route').not.toBeNull();
 
-    // Start fresh from a known day boundary so both samples land inside one day.
-    const start = await page.evaluate(() => {
-        const game = window.__astrolog;
-        game.dayStartedAt = Date.now();
-        game.frozenDayProgress = null;
-        return {
-            day: game.gameState.day,
-        };
-    });
+    // Step to the next real day tick, so both samples land inside one day. How
+    // much of the first day passed before the clock froze depends on load time.
+    const currentDay = () => page.evaluate(() => window.__astrolog.gameState.day);
+    const loadedDay = await currentDay();
+    for (let step = 0; step < 60 && (await currentDay()) === loadedDay; step++) {
+        await page.clock.runFor(100);
+    }
+    const start = { day: await currentDay() };
+    expect(start.day).toBe(loadedDay + 1);
 
     const sample = () =>
         page.evaluate(() => {
