@@ -1481,7 +1481,6 @@ button:active {
         min-height: 44px;
     }
 
-    #ui-panel #onboarding-dismiss,
     #ui-panel .action-buttons button,
     #ui-panel .tier-option,
     #ui-panel .best-trade-plan,
@@ -1497,7 +1496,6 @@ button:active {
         line-height: 20px;
     }
 }
-
 
 /* AS-FIT: the welcome window is a flex column with a pinned footer. Only the
    copy above it scrolls, so Launch Charter is reachable in every frame. */
@@ -1628,7 +1626,10 @@ button:active {
     #ui-panel .tier-option,
     #ui-panel .best-trade-plan {
         box-sizing: border-box;
+        max-width: 100%;
+        min-height: 44px;
         padding: var(--space-2);
+        line-height: 20px;
         font-size: var(--font-xs);
     }
 

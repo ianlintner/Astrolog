@@ -1,7 +1,23 @@
 import { expect, test } from '@playwright/test';
 import { shot } from './shots.mjs';
+import { comparePng } from './png-diff.mjs';
 
 const URL = '/astrolog/?seed=42&test=1';
+
+// Max distance between the rendered title screen and its committed baseline.
+// The baselines were refreshed for the AS-FIT layout (pinned footer); the
+// image diff keeps guarding colours, glyphs and layout against drift.
+const MAX_PIXEL_DIFF = 0.02;
+
+// The welcome modal may be at most as tall as the frame minus the modal's
+// top/bottom margin (max-height: calc(100dvh - 2 * var(--space-3))), derived
+// from the viewport rather than a captured pixel number.
+const modalHeightCap = (page) =>
+    page.evaluate(() => {
+        const root = getComputedStyle(document.documentElement);
+        const space3 = parseFloat(root.getPropertyValue('--space-3')) || 12;
+        return window.innerHeight - 2 * space3 + 1; // 1px rounding
+    });
 
 test('title view: Astrolog branding, readable type and no horizontal overflow', async ({
     page,
@@ -63,19 +79,26 @@ test('title view: Astrolog branding, readable type and no horizontal overflow', 
     expect(scrollWidth).toBeLessThanOrEqual(1280);
 
     await shot(page, 'look-title-1280.png');
-    // Not-worse structural check against the main-branch baseline: the modal
-    // must stay inside the frame, the lockup and launch button must stay
-    // visible, and the frame must not grow taller than the baseline layout
-    // (AS-FIT moved the launch button into a fixed footer, so the pixel diff
-    // against the old baseline is expected and not a regression by itself).
+    // Pixel regression gate against the committed baseline (refreshed for the
+    // pinned-footer layout): catches repainted colours, missing glyphs or
+    // shifted layout, not just "strange geometry".
+    const diff1280 = await comparePng(
+        page,
+        'docs/screenshots/look-title-1280.png',
+        await page.screenshot({ animations: 'disabled' })
+    );
+    expect(diff1280, '1280px title must not regress visually').toBeLessThan(MAX_PIXEL_DIFF);
+
+    // Structural guard on top of the pixel gate: modal fits the frame, logo
+    // and launch button visible, no copy hidden inside .welcome-scroll.
     const geom = await page.evaluate(() => {
         const mc = document.querySelector('#welcome-modal .modal-content').getBoundingClientRect();
         const start = document.getElementById('welcome-start').getBoundingClientRect();
         const emblem = document
             .querySelector('#welcome-modal .title-emblem')
             .getBoundingClientRect();
+        const scroll = document.querySelector('.welcome-scroll');
         return {
-            vw: window.innerWidth,
             vh: window.innerHeight,
             modalTop: mc.top,
             modalBottom: mc.bottom,
@@ -84,9 +107,7 @@ test('title view: Astrolog branding, readable type and no horizontal overflow', 
             startBottom: start.bottom,
             startHeight: start.height,
             emblemHeight: emblem.height,
-            overflowY:
-                document.querySelector('.welcome-scroll').scrollHeight -
-                document.querySelector('.welcome-scroll').clientHeight,
+            hiddenCopy: Math.max(0, scroll.scrollHeight - scroll.clientHeight),
         };
     });
     expect(geom.modalTop, JSON.stringify(geom)).toBeGreaterThanOrEqual(0);
@@ -94,12 +115,14 @@ test('title view: Astrolog branding, readable type and no horizontal overflow', 
     expect(geom.startTop, JSON.stringify(geom)).toBeGreaterThanOrEqual(0);
     expect(geom.startBottom, JSON.stringify(geom)).toBeLessThanOrEqual(geom.vh);
     expect(geom.startHeight, JSON.stringify(geom)).toBeGreaterThanOrEqual(44);
-    expect(geom.emblemHeight, 'logo must stay visible').toBeGreaterThan(0);
-    expect(geom.overflowY, 'no hidden copy at 1280').toBe(0);
+    expect(geom.emblemHeight, 'logo must stay visible').toBeGreaterThanOrEqual(24);
+    expect(geom.hiddenCopy, `copy is hidden at 1280: ${JSON.stringify(geom)}`).toBeLessThanOrEqual(
+        1
+    );
     expect(
         geom.modalHeight,
-        `modal grew beyond the baseline: ${JSON.stringify(geom)}`
-    ).toBeLessThanOrEqual(504 + 2);
+        `modal exceeds the viewport cap: ${JSON.stringify(geom)}`
+    ).toBeLessThanOrEqual(await modalHeightCap(page));
     expect(errors, `page/console errors: ${errors.join('; ')}`).toEqual([]);
 });
 
@@ -150,9 +173,17 @@ test('title view at 390x844: branding fits and credit values stay on one line', 
     expect(new Set(layout.tops).size, `target wrapped: ${JSON.stringify(layout)}`).toBe(1);
 
     await shot(page, 'look-title-390.png');
-    // Not-worse structural check against the main-branch baseline: the modal
-    // fits the frame, the logo and launch button stay on screen, and the
-    // modal is not taller than the baseline 764px frame.
+    // Pixel regression gate against the committed baseline (refreshed for the
+    // pinned-footer layout).
+    const diff390 = await comparePng(
+        page,
+        'docs/screenshots/look-title-390.png',
+        await page.screenshot({ animations: 'disabled' })
+    );
+    expect(diff390, '390px title must not regress visually').toBeLessThan(MAX_PIXEL_DIFF);
+
+    // Structural guard on top of the pixel gate: modal fits the frame, logo
+    // and launch button stay on screen, modal no taller than the viewport cap.
     const geom = await page.evaluate(() => {
         const mc = document.querySelector('#welcome-modal .modal-content').getBoundingClientRect();
         const start = document.getElementById('welcome-start').getBoundingClientRect();
@@ -175,9 +206,9 @@ test('title view at 390x844: branding fits and credit values stay on one line', 
     expect(geom.startTop, JSON.stringify(geom)).toBeGreaterThanOrEqual(0);
     expect(geom.startBottom, JSON.stringify(geom)).toBeLessThanOrEqual(geom.vh);
     expect(geom.startHeight, JSON.stringify(geom)).toBeGreaterThanOrEqual(44);
-    expect(geom.emblemHeight, 'logo must stay visible').toBeGreaterThan(0);
+    expect(geom.emblemHeight, 'logo must stay visible').toBeGreaterThanOrEqual(24);
     expect(
         geom.modalHeight,
-        `modal grew beyond the baseline: ${JSON.stringify(geom)}`
-    ).toBeLessThanOrEqual(764 + 2);
+        `modal exceeds the viewport cap: ${JSON.stringify(geom)}`
+    ).toBeLessThanOrEqual(await modalHeightCap(page));
 });

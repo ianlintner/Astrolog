@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { expandDrawerAndSettle } from './drawer.mjs';
 
 const URL = '/astrolog/?seed=42&test=1';
 
@@ -27,17 +28,7 @@ for (const viewport of [
         await expect(page.locator('#welcome-modal')).toBeHidden();
 
         if (viewport.width <= 600) {
-            await page.locator('#drawer-toggle').click();
-            await expect(page.locator('#drawer-toggle')).toHaveAttribute('aria-expanded', 'true');
-            // The drawer animates its height (0.18s ease-out): wait until it
-            // settles before measuring the expanded geometry.
-            await page.waitForFunction(() => {
-                const el = document.querySelector('#ui-panel');
-                const h = el.getBoundingClientRect().height;
-                const prev = window.__asFitLastPanelHeight;
-                window.__asFitLastPanelHeight = h;
-                return prev !== undefined && Math.abs(prev - h) < 0.5;
-            });
+            await expandDrawerAndSettle(page);
         }
         await expect
             .poll(() => page.locator('#ui-panel').evaluate((el) => getComputedStyle(el).overflowY))
@@ -64,6 +55,17 @@ for (const viewport of [
         expect(state.bottom).toBeLessThanOrEqual(state.vh + 0.5);
         expect(state.scrollHeight).toBeGreaterThan(state.clientHeight);
         expect(state.scrollWidth).toBeLessThanOrEqual(state.clientWidth);
+        // The short-desktop panel padding (4px/8px) must not leak into the
+        // phone drawer: the sticky handle sits flush at the top of the peek,
+        // and the expanded drawer keeps its own padding.
+        if (viewport.width <= 600) {
+            const padding = await page
+                .locator('#ui-panel')
+                .evaluate((el) => getComputedStyle(el).paddingTop);
+            expect(parseFloat(padding), `phone drawer picked up desktop padding at ${name}`).toBe(
+                0
+            );
+        }
         await page.locator('#ui-panel').evaluate((el) => {
             el.scrollTop = el.scrollHeight;
         });

@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { shot } from './shots.mjs';
+import { expandDrawerAndSettle } from './drawer.mjs';
 
 const URL = '/astrolog/?seed=42&test=1';
 const SIZES = [
@@ -67,18 +68,7 @@ async function assertLaunchVisible(page, viewport) {
 async function readSystemPanel(page, viewport) {
     const phone = viewport.width <= 600;
     if (phone) {
-        await page.locator('#drawer-toggle').click();
-        await expect(page.locator('#drawer-toggle')).toHaveAttribute('aria-expanded', 'true');
-        // The drawer animates its height (0.18s ease-out). Measuring or
-        // scrolling mid-transition sees a much shorter panel than the player
-        // gets, so wait until the panel height has settled.
-        await page.waitForFunction(() => {
-            const el = document.querySelector('#ui-panel');
-            const h = el.getBoundingClientRect().height;
-            const prev = window.__asFitLastPanelHeight;
-            window.__asFitLastPanelHeight = h;
-            return prev !== undefined && Math.abs(prev - h) < 0.5;
-        });
+        await expandDrawerAndSettle(page);
     }
     const panel = page.locator('#ui-panel');
     // Scroll the heading to the top of the visible slice, re-measuring after
@@ -521,8 +511,7 @@ for (const viewport of SIZES.filter((v) => v.height <= 700 || v.width <= 600)) {
         await boot(page, viewport);
         await page.locator('#welcome-start').click();
         if (viewport.width <= 600) {
-            await page.locator('#drawer-toggle').click();
-            await expect(page.locator('#drawer-toggle')).toHaveAttribute('aria-expanded', 'true');
+            await expandDrawerAndSettle(page);
         }
         const { count, bad } = await measurePanelControls(page);
         expect(count, 'no panel controls were measured').toBeGreaterThan(5);
