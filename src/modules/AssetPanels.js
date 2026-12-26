@@ -22,7 +22,12 @@ export function renderRouteList(ctx) {
         const good = ctx.gameState.getGoodByName(route.good);
         const vehicle = ctx.vehicleManager.getVehicle(route.vehicleId);
         const tripLength = tripDays(route.path);
-        const net = netPerTrip(route, vehicle);
+        const net = netPerTrip(
+            route,
+            vehicle,
+            0,
+            ctx.eventManager?.fuelMultiplier(route) ?? 1
+        );
         const margin = routeMargin(route);
         const marginText =
             margin === route.profit
@@ -41,7 +46,16 @@ export function renderRouteList(ctx) {
                 ${exclusiveBadge}
                 Trip: ${tripLength} day${tripLength === 1 ? '' : 's'}<br>
                 <span class="${profitClass}">Net/trip: ${net}cr</span> (after fuel)<br>
-                <span class="${profitClass}">Net/day: ${routeNetPerDay(route, vehicle)} cr</span><br>
+                <span class="${profitClass}">Net/day: ${ctx.eventManager
+            ? Math.floor(
+                  netPerTrip(
+                      route,
+                      vehicle,
+                      0,
+                      ctx.eventManager.fuelMultiplier(route)
+                  ) * ctx.eventManager.speedMultiplier(route)
+              )
+            : routeNetPerDay(route, vehicle)} cr</span><br>
                 <span class="${profitClass}">Margin: ${marginText}</span><br>
                 <button type="button" data-close-route="${route.id}">Close</button>
             </div>

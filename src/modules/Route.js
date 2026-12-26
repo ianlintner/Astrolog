@@ -8,6 +8,7 @@ export class RouteManager {
         this.starSystemManager = starSystemManager;
         this.vehicleManager = vehicleManager;
         this.marketPressure = marketPressure;
+        this.eventManager = null; // wired by Game / sim once the manager exists
         this.aiCompetitorManager = null; // wired by Game once the AI manager exists
         this.routes = [];
         // Per-day delivery events for the UI ({ routeId, to, earned, fuel }).
@@ -120,9 +121,10 @@ export class RouteManager {
                 const vehicle = this.vehicleManager.getVehicle(route.vehicleId);
                 if (!vehicle) return;
 
+                const speedMult = this.eventManager?.speedMultiplier(route) ?? 1;
                 const completed = this.vehicleManager.updateVehiclePosition(
                     route.vehicleId,
-                    tripProgress(route.path, vehicle.speed)
+                    tripProgress(route.path, vehicle.speed, speedMult)
                 );
 
                 if (completed) {
@@ -130,10 +132,16 @@ export class RouteManager {
                     const toWarehouse = this.gameState.getWarehouseCount(route.to);
                     const warehouseBonus = (fromWarehouse + toWarehouse) * 0.1;
 
-                    const earned = deliveryProfit(route, vehicle, warehouseBonus);
+                    const earned = Math.floor(
+                        deliveryProfit(route, vehicle, warehouseBonus) *
+                            (this.eventManager?.marginMultiplier(route) ?? 1)
+                    );
                     this.gameState.earn(earned);
                     // Fuel is a per-trip running cost and may overdraw credits.
-                    const fuel = fuelCost(route.path);
+                    const fuel = fuelCost(
+                        route.path,
+                        this.eventManager?.fuelMultiplier(route) ?? 1
+                    );
                     this.gameState.chargeRunningCost(fuel);
                     totalEarned += earned;
                     this.lastDeliveries.push({
@@ -158,7 +166,8 @@ export class RouteManager {
         return netDailyIncome(
             this.routes,
             this.vehicleManager.vehicles,
-            this.gameState.tradeRights.length
+            this.gameState.tradeRights.length,
+            this.eventManager
         );
     }
 

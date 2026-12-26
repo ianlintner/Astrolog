@@ -36,9 +36,10 @@ export function routeNetPerDay(route, vehicle, warehouseBonus = 0) {
 // Unrounded per-route income on the same basis as netDailyIncome (no warehouse
 // bonus): the headline Daily Income (net) and the prospective delta must use
 // the same accounting, and netDailyIncome is the authoritative net figure.
-function perRouteNet(route, vehicle, margin) {
+function perRouteNet(route, vehicle, margin, events = null) {
     return (
-        (margin * vehicle.capacity - fuelCost(route.path)) * tripProgress(route.path, vehicle.speed)
+        (margin * vehicle.capacity - fuelCost(route.path, events?.fuelMultiplier(route) ?? 1)) *
+        tripProgress(route.path, vehicle.speed, events?.speedMultiplier(route) ?? 1)
     );
 }
 
@@ -49,13 +50,15 @@ function saturationOnExisting(ctx, candidate, counts, activeRoutes) {
     if (!pressure) return 0;
     let erosion = 0;
     for (const route of activeRoutes) {
-        const oldMargin = route.effectiveProfit ?? route.profit ?? 0;
-        const newMargin = pressure.marginWithCounts(route, counts);
+        const eventMult = ctx.eventManager?.marginMultiplier(route) ?? 1;
+        const oldMargin = (route.effectiveProfit ?? route.profit ?? 0) * eventMult;
+        const newMargin = pressure.marginWithCounts(route, counts) * eventMult;
         if (newMargin >= oldMargin) continue;
         const assigned = ctx.vehicleManager?.getVehicle?.(route.vehicleId);
         if (!assigned) continue;
         erosion +=
-            perRouteNet(route, assigned, oldMargin) - perRouteNet(route, assigned, newMargin);
+            perRouteNet(route, assigned, oldMargin, ctx.eventManager) -
+            perRouteNet(route, assigned, newMargin, ctx.eventManager);
     }
     return erosion;
 }
@@ -79,7 +82,7 @@ function buildOptions(ctx, from, to, path, vehicle) {
             ? pressure.marginWithCounts(candidate, counts)
             : (pressure?.margin?.(candidate) ?? profit);
         const route = { ...candidate, effectiveProfit: margin };
-        const net = perRouteNet(route, vehicle, margin);
+        const net = perRouteNet(route, vehicle, margin, ctx.eventManager);
         const erosion = counts ? saturationOnExisting(ctx, candidate, counts, activeRoutes) : 0;
         options.push({
             good: exp.id,
@@ -87,7 +90,12 @@ function buildOptions(ctx, from, to, path, vehicle) {
             buy: exp.price,
             sell: imp.price,
             margin,
-            netPerTrip: netPerTrip(route, vehicle, warehouseBonus),
+            netPerTrip: netPerTrip(
+                route,
+                vehicle,
+                warehouseBonus,
+                ctx.eventManager?.fuelMultiplier(route) ?? 1
+            ),
             netPerDay: routeNetPerDay(route, vehicle, warehouseBonus),
             deltaNetPerDay: Math.round(net - erosion),
             saturation: erosion > 0 ? Math.round(erosion) : 0,

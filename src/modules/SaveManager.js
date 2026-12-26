@@ -3,7 +3,7 @@ import { BALANCE } from './balance.js';
 import { tripDays } from './Economy.js';
 import { completedOnboardingState } from './Onboarding.js';
 
-export const SAVE_VERSION = 6;
+export const SAVE_VERSION = 7;
 
 // Pure migrations. v2-v4 saves also get the completed onboarding checklist;
 // v2-v5 saves predate charter selection and are pinned to the original charter.
@@ -18,8 +18,20 @@ export function migrateSaveData(parsed, currentVersion = SAVE_VERSION) {
         } else {
             parsed.charter = { charterId: 'standard' };
         }
-        parsed.version = SAVE_VERSION;
     }
+    if (parsed.version < 7) {
+        const savedDay = parsed.gameState?.day ?? 1;
+        parsed.events = {
+            rngState: (((parsed.rng?.seed ?? 42) ^ 0x9e3779b9) >>> 0),
+            nextEventDay: savedDay < 14 ? 14 : savedDay + 5,
+            lastEventId: null,
+            resolvedCount: 0,
+            pendingEvent: null,
+            activeModifiers: [],
+        };
+    }
+    // Stamp the current version once, after every migration has run.
+    parsed.version = currentVersion;
     return parsed;
 }
 
@@ -60,7 +72,8 @@ export class SaveManager {
         random,
         charter,
         onboarding = null,
-        selectedTier = BALANCE.defaultVehicleTier
+        selectedTier = BALANCE.defaultVehicleTier,
+        eventManager = null
     ) {
         try {
             const saveData = {
@@ -75,6 +88,7 @@ export class SaveManager {
                 vehicles: this.serializeVehicles(vehicleManager),
                 routes: this.serializeRoutes(routeManager),
                 aiPlayers: this.serializeAIPlayers(aiCompetitorManager),
+                events: eventManager ? eventManager.serialize() : null,
             };
 
             localStorage.setItem(this.storageKey, JSON.stringify(saveData));

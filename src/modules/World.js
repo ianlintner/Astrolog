@@ -3,6 +3,7 @@
 // so the two can never drift apart.
 import { BALANCE } from './balance.js';
 import { dailyUpkeep, netPerTrip, tripDays } from './Economy.js';
+import { EventManager } from './Events.js';
 
 // The default starter freighter, used only to compare candidate routes. No RNG.
 const STARTER = Object.freeze({
@@ -123,6 +124,7 @@ export function setupInitialPlayerState({
 // contract: the same seed must always produce the same galaxy.
 export function startNewWorld(world) {
     const { aiCompetitorManager, starSystemManager } = world;
+    world.eventManager?.reset(world.random?.seed ?? 42);
     aiCompetitorManager.createAIPlayer('StarCorp Industries', 'medium');
     aiCompetitorManager.createAIPlayer('Galactic Express', 'easy');
 
@@ -141,8 +143,12 @@ export function advanceWorldDay({
     routeManager,
     aiCompetitorManager,
     marketPressure,
+    eventManager,
 }) {
     gameState.advanceDay();
+
+    // Dispatched modifiers expire before today's margins are repriced.
+    eventManager?.expireModifiers(gameState.day);
 
     // Smoothed market pressure decays daily; today's trips use today's margins.
     marketPressure.refresh();
