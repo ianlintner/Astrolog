@@ -57,6 +57,9 @@ body {
     display: flex;
     width: 100vw;
     height: 100vh;
+    /* AS-FIT: dynamic viewport so mobile browser chrome does not push the
+       side panel's bottom below the visible frame in landscape. */
+    height: 100dvh;
 }
 
 #canvas-container {
@@ -472,6 +475,7 @@ select option {
 
 .charter-option small {
     color: var(--color-white);
+    font-size: var(--font-sm);
     line-height: 18px;
     white-space: nowrap;
 }
@@ -879,6 +883,14 @@ button:active {
     margin-top: var(--space-4);
 }
 
+/* The confirm dialog is built by Notify.js at click time, so it never lives
+   inside #ui-panel: give its buttons the same 44px touch floor directly. */
+.confirm-actions button {
+    min-width: 44px;
+    min-height: 44px;
+    padding: var(--space-2) var(--space-3);
+}
+
 /* AS-POLISH:4 - semantic HUD values and bankruptcy warning. */
 .stat-value.value-positive {
     color: var(--color-green);
@@ -950,10 +962,18 @@ button:active {
     color: var(--color-white);
 }
 
+/* AS-FIT: the two fixed HUD buttons sit outside #ui-panel, so the panel's
+   touch floor never reaches them. The 44px minimum applies at every width:
+   short landscape windows and phones both need finger-sized targets. */
 #help-button {
     position: fixed;
     top: var(--space-2);
     right: 370px;
+    min-width: 44px;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     background: #003300;
     color: var(--color-green);
     border: 1px solid var(--color-green);
@@ -968,8 +988,8 @@ button:active {
     position: fixed;
     top: var(--space-2);
     right: 442px;
-    min-width: 36px;
-    min-height: 28px;
+    min-width: 44px;
+    min-height: 44px;
     background: #003300;
     color: var(--color-green);
     border: 1px solid var(--color-green);
@@ -1370,20 +1390,15 @@ button:active {
         transform: rotate(180deg);
     }
 
-    #help-button {
+    #help-button,
+    #btn-mute {
         top: var(--space-2);
         right: var(--space-2);
-        min-width: 44px;
-        min-height: 44px;
         padding: var(--space-2);
     }
 
     #btn-mute {
-        top: var(--space-2);
         right: 82px;
-        min-width: 44px;
-        min-height: 44px;
-        padding: var(--space-2);
         font-size: var(--font-lg);
     }
 
@@ -1430,7 +1445,7 @@ button:active {
         width: calc(100vw - 2 * var(--space-3));
         max-width: calc(100vw - 2 * var(--space-3));
         padding: var(--space-3);
-        max-height: calc(100vh - 2 * var(--space-3));
+        max-height: calc(100dvh - 2 * var(--space-3));
         overflow-wrap: anywhere;
     }
 
@@ -1477,7 +1492,6 @@ button:active {
         min-height: 44px;
     }
 
-    #ui-panel #onboarding-dismiss,
     #ui-panel .action-buttons button,
     #ui-panel .tier-option,
     #ui-panel .best-trade-plan,
@@ -1491,5 +1505,188 @@ button:active {
         max-width: 100%;
         min-height: 44px;
         line-height: 20px;
+    }
+}
+
+/* AS-FIT: the welcome window is a flex column with a pinned footer. Only the
+   copy above it scrolls, so Launch Charter is reachable in every frame. */
+#welcome-modal .modal-content {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100dvh - 2 * var(--space-3));
+    width: calc(100vw - 2 * var(--space-3));
+    max-width: 640px;
+    padding: var(--space-4);
+    overflow: hidden;
+}
+
+#welcome-modal .welcome-scroll {
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-right: var(--space-1);
+}
+
+#welcome-modal .welcome-footer {
+    flex: 0 0 auto;
+    padding-top: var(--space-2);
+    border-top: 1px solid #1b4d4d;
+}
+
+#welcome-modal .welcome-footer .start-button {
+    margin-top: 0;
+    min-height: 46px;
+}
+
+/* Short frames: shrink the logo lockup, drop repeated copy and keep the two
+   charter cards side by side (even on a narrow phone). The logo itself —
+   emblem and game name — stays visible; only its repeated subtitle/verbose
+   copy goes. */
+@media (max-height: 700px) {
+    #welcome-modal .modal-content {
+        padding: var(--space-2) var(--space-3);
+    }
+
+    #welcome-modal .welcome-verbose,
+    #welcome-modal .title-lockup .modal-subtitle {
+        display: none;
+    }
+
+    #welcome-modal .title-lockup {
+        gap: var(--space-2);
+        padding-bottom: var(--space-1);
+    }
+
+    #welcome-modal .title-emblem {
+        width: 26px;
+        height: 26px;
+        flex-basis: 26px;
+    }
+
+    #welcome-modal h2 {
+        font-size: 20px;
+        line-height: 26px;
+        letter-spacing: 0.08em;
+    }
+
+    #welcome-modal #charter-options {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        margin: var(--space-2) 0;
+    }
+
+    #welcome-modal .charter-option {
+        min-height: 44px;
+        padding: var(--space-1) var(--space-2);
+    }
+
+    #welcome-modal .charter-option small {
+        white-space: normal;
+    }
+
+    #welcome-modal .charter-brief {
+        margin: 0;
+        line-height: 16px;
+    }
+
+    #welcome-modal .welcome-footer .start-button {
+        min-height: 48px;
+        padding: var(--space-2);
+        font-size: var(--font-base);
+    }
+}
+
+/* Extremely short frames (e.g. 382x280): the selected card is already marked
+   by its green border, so the redundant SELECTED/SELECT line can go. */
+@media (max-height: 320px) {
+    #welcome-modal .charter-select {
+        display: none;
+    }
+}
+
+/* AS-FIT Help in short frames: Help reuses the welcome modal but its body is
+   the long manual copy, and the modal keeps its title + pinned Close Help
+   footer. A short frame shows only the essential help lines — the charter
+   brief, the "how to start" paragraph and the ESC hint — and drops the
+   tagline, the charter-picker hint and the price list, so Help still says
+   something instead of becoming a three-screen scroll. */
+@media (max-height: 700px) {
+    #welcome-modal[data-welcome-mode='help'] .welcome-scroll > .title-tagline,
+    #welcome-modal[data-welcome-mode='help'] .welcome-scroll > #charter-goal-hint {
+        display: none;
+    }
+
+    /* The Esc hint is the one line a player opening Help at a short frame
+       needs first; keep it visible even though it is hidden by attribute. */
+    #welcome-modal[data-welcome-mode='help'] .welcome-scroll > #welcome-esc-hint {
+        display: block;
+    }
+}
+
+/* The side panel already scrolls (overflow-y: auto); make the affordance
+   explicit in short landscape frames and keep its content finger-scrollable. */
+@media (max-height: 420px) and (min-width: 601px) {
+    #ui-panel {
+        overscroll-behavior: contain;
+        scrollbar-color: var(--color-green) transparent;
+        scrollbar-width: thin;
+    }
+}
+
+/* AS-FIT: in short or phone frames every panel control is finger-sized,
+   including selects, section summaries and the onboarding summary. These
+   rules are not phone-only: short desktop landscape windows need the same
+   floor. */
+@media (max-height: 700px), (max-width: 600px) {
+    #ui-panel button,
+    #ui-panel select,
+    #ui-panel details > summary,
+    #ui-panel .tier-option,
+    #ui-panel .best-trade-plan {
+        box-sizing: border-box;
+        max-width: 100%;
+        min-height: 44px;
+        line-height: 20px;
+        font-size: var(--font-xs);
+    }
+
+    #ui-panel #onboarding-checklist-summary,
+    #ui-panel #onboarding-dismiss,
+    #ui-panel .action-buttons button,
+    #ui-panel .tier-option,
+    #ui-panel .best-trade-plan {
+        box-sizing: border-box;
+        max-width: 100%;
+        min-height: 44px;
+        padding: var(--space-2);
+        line-height: 20px;
+        font-size: var(--font-xs);
+    }
+
+    /* Selects keep their own inner padding for the dropdown arrow; the floor
+       is the height, so give the box room without clipping the arrow. */
+    #ui-panel select {
+        padding: var(--space-2);
+    }
+}
+
+/* Short *desktop* frames: trim the panel's outer padding so more of the
+   selected-system block is visible above the fold. The phone drawer owns its
+   own padding (the sticky handle sits flush at the top of the 56px peek). */
+@media (max-height: 700px) and (min-width: 601px) {
+    #ui-panel {
+        padding: var(--space-1) var(--space-2);
+    }
+}
+
+/* In short landscape windows the phone drawer scrolls internally: the whole
+   panel, handle included, stays inside the visible frame under mobile browser
+   chrome instead of inheriting a taller layout viewport. */
+@media (max-height: 420px) and (max-width: 600px) {
+    #ui-panel.drawer-expanded {
+        max-height: calc(100dvh - 88px);
+        height: calc(100dvh - 88px);
+        overflow-y: auto;
+        overscroll-behavior: contain;
     }
 }

@@ -10,88 +10,99 @@
         <!-- Welcome Modal: opened by Welcome.js on first run or New charter. -->
         <div id="welcome-modal">
             <div class="modal-content">
-                <header class="title-lockup">
-                    <svg
-                        class="title-emblem"
-                        viewBox="0 0 48 48"
-                        fill="none"
-                        aria-hidden="true"
-                        focusable="false"
-                    >
-                        <circle cx="24" cy="24" r="20" stroke="currentColor" stroke-width="2" />
-                        <ellipse
-                            cx="24"
-                            cy="24"
-                            rx="21"
-                            ry="8"
-                            stroke="currentColor"
-                            stroke-width="1.5"
-                            transform="rotate(-30 24 24)"
-                        />
-                        <circle cx="24" cy="24" r="4" fill="currentColor" />
-                        <circle cx="40" cy="13" r="2.5" fill="currentColor" />
-                        <path d="M4 34h7m3 0h5m3 0h9" stroke="currentColor" stroke-width="2" />
-                    </svg>
-                    <h2>ASTROLOG</h2>
-                    <p class="modal-subtitle">SPACE LOGISTICS TYCOON</p>
-                </header>
-                <p class="title-tagline">
-                    Build an interstellar trade network before the charter deadline.
-                </p>
-                <p class="charter-brief">
-                    <span class="highlight">Your charter:</span> reach
-                    <span id="charter-target-text" class="price-nowrap">1 500 000</span> credits by
-                    Day <span id="charter-days-text">120</span
-                    ><span id="charter-goal-extra"></span>.
-                </p>
-                <div id="charter-options" role="group" aria-label="Choose a charter">
-                    <button
-                        type="button"
-                        class="charter-option"
-                        data-charter="standard"
-                        aria-pressed="true"
-                    >
-                        <span class="charter-card-head">
-                            <strong>Standard charter</strong>
-                            <span class="charter-difficulty recommended">Recommended</span>
-                        </span>
-                        <small data-charter-summary></small>
-                        <span class="charter-card-meta">120 days · No route minimum</span>
-                        <span class="charter-select" aria-hidden="true">● SELECTED</span>
-                    </button>
-                    <button
-                        type="button"
-                        class="charter-option"
-                        data-charter="express"
-                        aria-pressed="false"
-                    >
-                        <span class="charter-card-head">
-                            <strong>Express charter</strong>
-                            <span class="charter-difficulty veteran">Hard · Veteran</span>
-                        </span>
-                        <small data-charter-summary></small>
-                        <span class="charter-card-meta">100 days · 3+ active routes</span>
-                        <span class="charter-select" aria-hidden="true">○ SELECT</span>
+                <!-- AS-FIT: everything above the footer scrolls; Launch Charter
+                     stays pinned inside the frame so it is never off screen. -->
+                <div class="welcome-scroll">
+                    <header class="title-lockup">
+                        <svg
+                            class="title-emblem"
+                            viewBox="0 0 48 48"
+                            fill="none"
+                            aria-hidden="true"
+                            focusable="false"
+                        >
+                            <circle cx="24" cy="24" r="20" stroke="currentColor" stroke-width="2" />
+                            <ellipse
+                                cx="24"
+                                cy="24"
+                                rx="21"
+                                ry="8"
+                                stroke="currentColor"
+                                stroke-width="1.5"
+                                transform="rotate(-30 24 24)"
+                            />
+                            <circle cx="24" cy="24" r="4" fill="currentColor" />
+                            <circle cx="40" cy="13" r="2.5" fill="currentColor" />
+                            <path d="M4 34h7m3 0h5m3 0h9" stroke="currentColor" stroke-width="2" />
+                        </svg>
+                        <h2>ASTROLOG</h2>
+                        <p class="modal-subtitle welcome-verbose">SPACE LOGISTICS TYCOON</p>
+                    </header>
+                    <p class="title-tagline welcome-verbose">
+                        Build an interstellar trade network before the charter deadline.
+                    </p>
+                    <p class="charter-brief">
+                        <span class="highlight">Your charter:</span> reach
+                        <span id="charter-target-text" class="price-nowrap">1 500 000</span> credits
+                        by Day <span id="charter-days-text">120</span
+                        ><span id="charter-goal-extra"></span>.
+                    </p>
+                    <div id="charter-options" role="group" aria-label="Choose a charter">
+                        <button
+                            type="button"
+                            class="charter-option"
+                            data-charter="standard"
+                            aria-pressed="true"
+                        >
+                            <span class="charter-card-head">
+                                <strong>Standard charter</strong>
+                                <span class="charter-difficulty recommended">Recommended</span>
+                            </span>
+                            <small data-charter-summary></small>
+                            <span class="charter-card-meta">120 days · No route minimum</span>
+                            <span class="charter-select" aria-hidden="true">● SELECTED</span>
+                        </button>
+                        <button
+                            type="button"
+                            class="charter-option"
+                            data-charter="express"
+                            aria-pressed="false"
+                        >
+                            <span class="charter-card-head">
+                                <strong>Express charter</strong>
+                                <span class="charter-difficulty veteran">Hard · Veteran</span>
+                            </span>
+                            <small data-charter-summary></small>
+                            <span class="charter-card-meta">100 days · 3+ active routes</span>
+                            <span class="charter-select" aria-hidden="true">○ SELECT</span>
+                        </button>
+                    </div>
+                    <p id="charter-goal-hint" class="charter-hint welcome-verbose">
+                        Standard: the original charter, no route requirement.
+                    </p>
+                    <p class="welcome-verbose">
+                        You start with 2 depots, 2 freighters (1 idle) and one earning route. Follow
+                        the
+                        <span class="highlight">first-run checklist</span> on the charter HUD to
+                        build a new depot, create a route, make your first delivery and buy a
+                        freighter.
+                    </p>
+                    <p class="welcome-verbose">
+                        Prices: depot
+                        <span data-price="depotCost" class="price-value">4 000</span>cr · freighter
+                        <span data-price="vehicleCost" class="price-value">240 000</span>cr · trade
+                        rights
+                        <span data-price="exclusiveRightsCost" class="price-value">150 000</span>cr.
+                    </p>
+                    <p id="welcome-esc-hint" class="esc-hint" hidden>
+                        Press ESC to close and resume your current run.
+                    </p>
+                </div>
+                <div class="welcome-footer">
+                    <button class="start-button" id="welcome-start" type="button">
+                        LAUNCH CHARTER →
                     </button>
                 </div>
-                <p id="charter-goal-hint" class="charter-hint">
-                    Standard: the original charter, no route requirement.
-                </p>
-                <p>
-                    You start with 2 depots, 2 freighters (1 idle) and one earning route. Follow the
-                    <span class="highlight">first-run checklist</span> on the charter HUD to build a
-                    new depot, create a route, make your first delivery and buy a freighter.
-                </p>
-                <p>
-                    Prices: depot <span data-price="depotCost" class="price-value">4 000</span>cr ·
-                    freighter <span data-price="vehicleCost" class="price-value">240 000</span>cr ·
-                    trade rights
-                    <span data-price="exclusiveRightsCost" class="price-value">150 000</span>cr.
-                </p>
-                <p id="welcome-esc-hint" class="esc-hint" hidden>
-                    Press ESC to close and resume your current run.
-                </p>
-                <button class="start-button" id="welcome-start">LAUNCH CHARTER →</button>
             </div>
         </div>
 
