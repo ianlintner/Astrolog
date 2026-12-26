@@ -12,6 +12,7 @@ import {
 import { SaveManager, migrateSaveData, SAVE_VERSION } from '../../src/modules/SaveManager.js';
 import { GameState } from '../../src/modules/GameState.js';
 import { routeNetPerDay, previewRoute } from '../../src/modules/Planner.js';
+import { renderRouteList } from '../../src/modules/AssetPanels.js';
 import { Random } from '../../src/modules/Random.js';
 import { RouteManager } from '../../src/modules/Route.js';
 import { StarSystemManager } from '../../src/modules/StarSystem.js';
@@ -323,6 +324,31 @@ test('route list, planner and HUD agree on Net/day under an active dispatch', ()
     const plannedAfter = routeNetPerDay(route, vehicle, 0, events);
     assert.equal(plannedAfter, hudAfter);
     assert.ok(plannedAfter > planned);
+
+    // The rendered route list is the third surface; it must not square the
+    // dispatch multiplier by applying it a second time to an already-adjusted
+    // MarketPressure margin.
+    const container = { innerHTML: '' };
+    const originalDocument = globalThis.document;
+    globalThis.document = { getElementById: () => container };
+    try {
+        renderRouteList({
+            ...world,
+            routeManager: {
+                getActiveRoutes: () => [route],
+            },
+        });
+    } finally {
+        globalThis.document = originalDocument;
+    }
+    assert.match(container.innerHTML, new RegExp(`Margin: ${marketPressure.margin(route)}cr/unit`));
+    assert.match(container.innerHTML, new RegExp(`Net/day: ${plannedAfter} cr`));
+    assert.doesNotMatch(
+        container.innerHTML,
+        new RegExp(
+            `Net/day: ${routeNetPerDay(route, vehicle, 0, events, marketPressure.margin(route) * 1.4)} cr`
+        )
+    );
     const preview = previewRoute(
         {
             starSystemManager: world.starSystemManager,

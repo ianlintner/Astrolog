@@ -52,7 +52,8 @@ export function renderRouteList(ctx) {
                     route,
                     vehicle,
                     0,
-                    ctx.eventManager
+                    ctx.eventManager,
+                    margin
                 )} cr</span><br>
                 <span class="${profitClass}">Margin: ${marginText}</span><br>
                 <button type="button" data-close-route="${route.id}">Close</button>
