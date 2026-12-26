@@ -75,13 +75,13 @@ class Game {
         this.eventManager = new EventManager(seed);
         if (savedGame?.events) this.eventManager.restore(savedGame.events);
         this.marketPressure.eventManager = this.eventManager;
-        this.routeManager.eventManager = this.eventManager;
         this.routeManager = new RouteManager(
             this.gameState,
             this.starSystemManager,
             this.vehicleManager,
             this.marketPressure
         );
+        this.routeManager.eventManager = this.eventManager;
 
         // Initialize AI competitor manager
         this.aiCompetitorManager = new AICompetitorManager(
@@ -521,7 +521,6 @@ class Game {
         this.routeManager.routes = [];
         this.aiCompetitorManager.aiPlayers = [];
         this.marketPressure.reset();
-        this.eventManager.reset(seed);
         document.getElementById('event-modal')?.classList.remove('open');
         this.charter = new Charter({ charterId });
 
