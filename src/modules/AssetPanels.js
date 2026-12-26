@@ -1,7 +1,7 @@
 // AssetPanels.js - renders the lower, collapsible asset and rival sections.
 // Extracted from UIManager without behaviour changes; ctx is the UIManager,
 // which owns the game managers these views read from.
-import { eventAccessors, fuelCost, routeMargin, tripDays } from './Economy.js';
+import { eventAccessors, fuelCost, tripDays } from './Economy.js';
 import { confirmAction, toast } from './Notify.js';
 import { routeNetPerDay } from './Planner.js';
 import { getTier } from './VehicleTiers.js';

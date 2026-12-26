@@ -5,7 +5,6 @@ import {
     eventAccessors,
     fuelCost,
     netPerTrip,
-    routeMargin,
     tripDays,
     tripProgress,
 } from './Economy.js';

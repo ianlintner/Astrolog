@@ -514,3 +514,202 @@ test('same-day margin, speed and fuel sync across economy helpers', () => {
     assert.equal(netDailyIncome(routeManager.routes, vehicles, 0, events), expected);
     assert.equal(tripDays(route.path, 0.7), 2.9);
 });
+
+test('trade_boom targets any reachable non-Luxury importer, not only owned depots', () => {
+    const world = fixture();
+    // System 2 imports food and is reachable from depot 0; system 1 (owned
+    // depot) imports minerals and medicine. No owned-depot bias.
+    const seen = new Set();
+    for (let i = 0; i < 40; i++) {
+        world.events.pendingEvent = null;
+        world.events.lastEventId = null;
+        const event = world.events.triggerEvent(world);
+        if (event.id !== 'trade_boom') continue;
+        seen.add(event.target.systemId);
+    }
+    assert.ok(seen.has(2) || seen.has(1), 'boom targets a reachable importer');
+    assert.ok([...seen].every((id) => [1, 2].includes(id)), 'never targets a non-importer');
+    // With no reachable importer at all, the fallback is any non-Luxury importer.
+    const isolated = fixture();
+    isolated.starSystemManager.hyperLanes = [];
+    isolated.starSystemManager.findPath = () => null;
+    isolated.starSystemManager.starSystems[1].imports.push(good('luxury', 999));
+    const event = isolated.events.triggerEvent(isolated);
+    if (event.id === 'trade_boom') {
+        assert.notEqual(event.target.goodId, 'luxury');
+        assert.ok([1, 2].includes(event.target.systemId));
+    }
+});
+
+test('trade_boom B is scoped to the same target system (not global)', () => {
+    const world = fixture();
+    world.gameState.credits = 100000;
+    const event = force(world, 'trade_boom');
+    world.events.resolveChoice('B', world);
+    const modifier = world.events.activeModifiers[0];
+    assert.equal(modifier.scope, 'system');
+    assert.equal(modifier.systemId, event.target.systemId);
+    assert.equal(modifier.marginMultiplier, 1.2);
+    assert.equal(
+        world.events.marginMultiplier({ to: event.target.systemId, good: event.target.goodId }),
+        1.2
+    );
+    assert.equal(
+        world.events.marginMultiplier({ to: 9 - event.target.systemId, good: event.target.goodId }),
+        1
+    );
+});
+
+test('solar_storm can target any system on an active route, not only destinations', () => {
+    const world = fixture();
+    // Route 0 -> 1 -> 2 spans systems 0, 1 and 2; add a long active route so
+    // intermediates are eligible too.
+    world.routeManager.routes[0].path = [0, 1, 2];
+    const seen = new Set();
+    for (let i = 0; i < 60; i++) {
+        world.events.pendingEvent = null;
+        world.events.lastEventId = null;
+        const event = world.events.triggerEvent(world);
+        if (event.id === 'solar_storm') seen.add(event.target.systemId);
+    }
+    assert.ok([...seen].every((id) => [0, 1, 2].includes(id)));
+    // Fallback with no active routes: the first player depot.
+    const idle = fixture();
+    idle.routeManager.routes.forEach((r) => (r.active = false));
+    for (let i = 0; i < 60; i++) {
+        idle.events.pendingEvent = null;
+        idle.events.lastEventId = null;
+        const event = idle.events.triggerEvent(idle);
+        if (event.id === 'solar_storm') assert.equal(event.target.systemId, 0);
+    }
+});
+
+test('emergency_medical picks the highest-population unowned relief importer, then falls back to system 0', () => {
+    const world = fixture();
+    world.starSystemManager.starSystems[2] = system(2, [], [good('food', 20)], 800);
+    world.starSystemManager.starSystems[1] = system(
+        1,
+        [],
+        [good('medicine', 100), good('food', 30)],
+        400
+    );
+    const event = force(world, 'emergency_medical');
+    assert.equal(event.target.systemId, 2);
+    assert.equal(event.target.goodId, 'food');
+
+    // When cities with owned depots are the only importers, the fallback is the
+    // highest-population importer — never a populated non-importer.
+    const owned = fixture();
+    owned.starSystemManager.starSystems[0].imports = [good('medicine', 90)];
+    owned.starSystemManager.starSystems[1].imports = [good('food', 90)];
+    owned.starSystemManager.starSystems[2].imports = [];
+    const fallback = force(owned, 'emergency_medical');
+    assert.ok([0, 1].includes(fallback.target.systemId));
+    assert.ok(['medicine', 'food'].includes(fallback.target.goodId));
+
+    // No relief importer exists at all: system 0.
+    const dry = fixture();
+    dry.starSystemManager.starSystems.forEach((s) => (s.imports = []));
+    const none = force(dry, 'emergency_medical');
+    assert.equal(none.target.systemId, 0);
+});
+
+test('rival_embargo covers rival sites outside player endpoints, top-route fallback and multi-rival charges', () => {
+    // Rival depot at system 2, which no player route ends at or touches except
+    // as a destination: it is a rival site regardless.
+    const world = fixture();
+    world.gameState.credits = 100000;
+    world.routeManager.routes[0].path = [0, 1];
+    const event = force(world, 'rival_embargo');
+    assert.equal(event.target.systemId, 2);
+    assert.deepEqual(event.target.rivalIds, ['ai']);
+
+    // Two rivals at the selected site: both are charged the arbitration bond.
+    const shared = fixture();
+    shared.gameState.credits = 100000;
+    shared.aiCompetitorManager.aiPlayers.push({
+        id: 'ai2',
+        name: 'Rival 2',
+        credits: 80000,
+        depots: { 2: 1 },
+        warehouses: {},
+        vehicles: [],
+        routes: [],
+        tradeRights: [],
+    });
+    const two = force(shared, 'rival_embargo');
+    assert.deepEqual([...two.target.rivalIds].sort(), ['ai', 'ai2']);
+    shared.events.resolveChoice('A', shared);
+    assert.equal(shared.aiCompetitorManager.aiPlayers[1].credits, 80000 - 15000);
+
+    // No rival site at all: fall back to the top player route's endpoint.
+    const noRival = fixture();
+    noRival.aiCompetitorManager.aiPlayers = [];
+    const top = noRival.routeManager.routes[0];
+    const fallback = force(noRival, 'rival_embargo');
+    assert.equal(fallback.target.systemId, top.to);
+    assert.deepEqual(fallback.target.rivalIds, []);
+    // Later-routed changes to the top route's profit/revenue follow the current ranking.
+    noRival.routeManager.routes.push({
+        id: 99,
+        from: 1,
+        to: 2,
+        good: 'food',
+        path: [1, 2],
+        profit: 500,
+        active: true,
+    });
+    noRival.routeManager.routes[1].effectiveProfit = 900;
+    const retargeted = force(noRival, 'rival_embargo');
+    assert.equal(retargeted.target.systemId, 2);
+});
+
+test('restore() validates and caps saved dispatch state', () => {
+    const world = fixture();
+    const manager = new EventManager(1);
+    manager.restore({
+        rngState: 'not-a-number',
+        nextEventDay: 'tomorrow',
+        lastEventId: 'invented_dispatch',
+        resolvedCount: NaN,
+        pendingEvent: {
+            id: 'trade_boom',
+            target: { systemId: 1, goodId: 'minerals' },
+            choices: [{ key: 'A', cost: 1 }, { key: 'B', cost: -500 }],
+            offeredDay: 14,
+        },
+        activeModifiers: [
+            ...Array.from({ length: 6 }, (_, i) => ({
+                id: `m${i}`,
+                marginMultiplier: 1.1,
+                expiresDay: 100,
+            })),
+            null,
+            { id: 42 },
+            { id: 'bad-scope', scope: 'galaxy', marginMultiplier: 'high' },
+        ],
+    });
+    // Costs and choices come from the catalog, never from the saved object.
+    assert.equal(manager.pendingEvent.choices.find((c) => c.key === 'A').cost, 15000);
+    assert.equal(manager.pendingEvent.choices.find((c) => c.key === 'B').cost, 0);
+    assert.equal(manager.lastEventId, null);
+    assert.equal(manager.resolvedCount, 0);
+    assert.equal(manager.nextEventDay, FIRST_EVENT_DAY);
+    // Malformed entries dropped, numeric fields sanitised, list capped at three.
+    assert.ok(manager.activeModifiers.length <= 3);
+    assert.equal(manager.activeModifiers.at(-1).id, 'bad-scope');
+    assert.equal(manager.activeModifiers.at(-1).scope, 'all');
+    assert.equal(manager.activeModifiers.at(-1).marginMultiplier, 1);
+    assert.equal(manager.activeModifiers.at(-1).speedMultiplier, 1);
+    assert.equal(manager.activeModifiers.at(-1).expiresDay, 0);
+    // Unknown dispatch ids are dropped on restore; the saved pending event is
+    // rebuilt from the catalog with the saved target.
+    const other = new EventManager(1);
+    other.restore({ pendingEvent: { id: 'mystery' }, activeModifiers: [] });
+    assert.equal(other.pendingEvent, null);
+    // Sanitised pending events can be resolved with the normal credits check.
+    assert.deepEqual(manager.resolveChoice('A', world), {
+        ok: false,
+        error: 'Insufficient credits',
+    });
+});
