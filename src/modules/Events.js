@@ -64,21 +64,27 @@ function activeRouteSystem(world, rng) {
     return firstDepot(world);
 }
 
-function rivalSystem(world, rng) {
+// Pick the rival contesting one of the player's active lanes and the exact
+// system to tariff. Returns both ids so the arbitration bond is charged once,
+// to that rival only.
+function rivalTarget(world, rng) {
     const routes = (world?.routeManager?.routes ?? []).filter((route) => route.active);
     const endpoints = [...new Set(routes.flatMap((route) => [route.from, route.to]))];
     const rivals = [];
     for (const ai of world?.aiCompetitorManager?.getAllAIPlayers?.() ?? []) {
+        const systems = [];
         for (const depot of Object.keys(ai.depots ?? {})) {
-            if (ai.depots[depot] > 0) rivals.push(Number(depot));
+            if (ai.depots[depot] > 0) systems.push(Number(depot));
         }
         for (const route of ai.routes ?? []) {
-            if (route.active) rivals.push(route.from, route.to);
+            if (route.active) systems.push(route.from, route.to);
         }
+        const contested = systems.filter((id) => endpoints.includes(id));
+        if (contested.length) rivals.push({ rivalId: ai.id, systemId: rng.pick(contested) });
     }
-    const pool = rivals.filter((id) => endpoints.includes(id));
-    const chosen = pool.length ? pool : rivals.length ? rivals : endpoints;
-    return chosen.length ? rng.pick(chosen) : firstDepot(world);
+    if (rivals.length) return rng.pick(rivals);
+    // Fallback: the busiest player endpoint, with no rival id to charge.
+    return { systemId: endpoints.length ? rng.pick(endpoints) : firstDepot(world), rivalId: null };
 }
 
 const DISPATCHES = Object.freeze({
@@ -93,7 +99,11 @@ const DISPATCHES = Object.freeze({
         labelB: 'Ride Organic Demand',
         target: (world, rng) => {
             const pick = systemGoodImporter(world, rng);
-            return { systemId: pick?.system?.id ?? 0, goodId: pick?.good?.id ?? null };
+            return {
+                systemId: pick?.system?.id ?? 0,
+                goodId: pick?.good?.id ?? null,
+                systemName: pick?.system?.name ?? `System ${pick?.system?.id ?? 0}`,
+            };
         },
         choiceA: (target, day) => ({
             modifiers: [
@@ -108,7 +118,9 @@ const DISPATCHES = Object.freeze({
                     marginMultiplier: 1.4,
                     speedMultiplier: 1,
                     fuelMultiplier: 1,
-                    label: `+40% at ${target.systemId}`,
+                    label: `+40% ${target.goodId ?? 'Goods'} at ${
+                        target.systemName ?? `System ${target.systemId}`
+                    }`,
                     expiresDay: day + 15,
                 },
             ],
@@ -269,7 +281,10 @@ const DISPATCHES = Object.freeze({
         costA: 25000,
         labelA: 'Pay Arbitration Bond',
         labelB: 'Yield & Reroute',
-        target: (world, rng) => ({ systemId: rivalSystem(world, rng), goodId: null }),
+        target: (world, rng) => {
+            const pick = rivalTarget(world, rng);
+            return { ...pick, goodId: null };
+        },
         choiceA: (target, day) => ({
             rivalCreditPenalty: 15000,
             modifiers: [
@@ -330,6 +345,7 @@ export class EventManager {
 
     applies(modifier, route) {
         if (!modifier || !route) return false;
+        if (modifier.goodId != null && modifier.goodId !== route.good) return false;
         if (modifier.scope === 'all') return true;
         if (modifier.scope === 'system') return modifier.systemId === route.to;
         if (modifier.scope === 'path') return (route.path ?? []).includes(modifier.systemId);
@@ -430,6 +446,10 @@ export class EventManager {
         }
 
         const dispatch = DISPATCHES[event.id];
+        if (!dispatch) {
+            this.pendingEvent = null;
+            return { ok: false, error: 'Unknown dispatch' };
+        }
         const day = world?.gameState?.day ?? event.offeredDay;
         const outcome =
             letter === 'A'
@@ -453,22 +473,11 @@ export class EventManager {
                 world.gameState.addPortSlot(outcome.freeDepot);
             }
         }
-        if (outcome.rivalCreditPenalty) {
-            for (const ai of world?.aiCompetitorManager?.getAllAIPlayers?.() ?? []) {
-                for (const depot of Object.keys(ai.depots ?? {})) {
-                    if (Number(depot) === event.target.systemId) {
-                        ai.credits = Math.max(0, ai.credits - outcome.rivalCreditPenalty);
-                    }
-                }
-                for (const route of ai.routes ?? []) {
-                    if (
-                        route.active &&
-                        (route.from === event.target.systemId || route.to === event.target.systemId)
-                    ) {
-                        ai.credits = Math.max(0, ai.credits - outcome.rivalCreditPenalty);
-                    }
-                }
-            }
+        if (outcome.rivalCreditPenalty && event.target.rivalId != null) {
+            const rival = (world?.aiCompetitorManager?.getAllAIPlayers?.() ?? []).find(
+                (ai) => ai.id === event.target.rivalId
+            );
+            if (rival) rival.credits = Math.max(0, rival.credits - outcome.rivalCreditPenalty);
         }
         for (const modifier of outcome.modifiers ?? []) this.addModifier(modifier);
 
@@ -491,13 +500,17 @@ export class EventManager {
 
     restore(data) {
         if (!data || typeof data !== 'object') return;
-        this.rng.setState(data.rngState ?? (42 ^ 0x9e3779b9) >>> 0);
-        this.nextEventDay = data.nextEventDay ?? FIRST_EVENT_DAY;
+        const finite = (value, fallback) =>
+            typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+        this.rng.setState(finite(data.rngState, (42 ^ 0x9e3779b9) >>> 0));
+        this.nextEventDay = finite(data.nextEventDay, FIRST_EVENT_DAY);
         this.lastEventId = data.lastEventId ?? null;
-        this.resolvedCount = data.resolvedCount ?? 0;
+        this.resolvedCount = finite(data.resolvedCount, 0);
         this.pendingEvent = data.pendingEvent ?? null;
         this.activeModifiers = Array.isArray(data.activeModifiers)
-            ? data.activeModifiers.map((m) => ({ ...m }))
+            ? data.activeModifiers
+                  .filter((m) => m && typeof m === 'object')
+                  .map((m) => ({ ...m, expiresDay: finite(m.expiresDay, 0) }))
             : [];
     }
 }

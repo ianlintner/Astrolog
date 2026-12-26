@@ -11,6 +11,7 @@ import {
 } from '../../src/modules/Economy.js';
 import { SaveManager, migrateSaveData, SAVE_VERSION } from '../../src/modules/SaveManager.js';
 import { GameState } from '../../src/modules/GameState.js';
+import { routeNetPerDay, previewRoute } from '../../src/modules/Planner.js';
 import { Random } from '../../src/modules/Random.js';
 import { RouteManager } from '../../src/modules/Route.js';
 import { StarSystemManager } from '../../src/modules/StarSystem.js';
@@ -179,8 +180,18 @@ test('trade_boom A/Luxury-free targeting and margin scope', () => {
     const event = force(world, 'trade_boom');
     assert.notEqual(event.target.goodId, 'luxury');
     world.events.resolveChoice('A', world);
-    assert.equal(world.events.marginMultiplier({ to: event.target.systemId, path: [0, 1] }), 1.4);
-    assert.equal(world.events.marginMultiplier({ to: 999, path: [0, 1] }), 1);
+    assert.equal(
+        world.events.marginMultiplier({
+            to: event.target.systemId,
+            good: event.target.goodId,
+            path: [0, 1],
+        }),
+        1.4
+    );
+    assert.equal(
+        world.events.marginMultiplier({ to: 999, good: event.target.goodId, path: [0, 1] }),
+        1
+    );
 });
 
 test('solar storm B slows path routes; A cancels the storm', () => {
@@ -227,15 +238,117 @@ test('emergency medical grants a free depot or a port slot', () => {
     }
 });
 
-test('rival embargo A floors rival credits and lifts the lane margin', () => {
+test('rival embargo A charges the contesting rival exactly once', () => {
     const world = fixture();
     world.gameState.credits = 100000;
+    // Give the rival two touching assets on the contested lane: one depot and
+    // one active route. The bond must still be charged exactly once.
+    const rival = world.aiCompetitorManager.aiPlayers[0];
+    rival.depots[1] = 1;
+    rival.routes.push({
+        id: 0,
+        from: 1,
+        to: 2,
+        good: 'minerals',
+        path: [1, 2],
+        active: true,
+    });
     const event = force(world, 'rival_embargo');
+    assert.equal(event.target.rivalId, rival.id);
+    const before = rival.credits;
     world.events.resolveChoice('A', world);
+    assert.equal(rival.credits, before - 15000);
     assert.equal(
         world.marketPressure.eventManager.marginMultiplier({ to: event.target.systemId }),
         1.25
     );
+});
+
+test('dispatch modifiers respect their goodId; only matching goods are affected', () => {
+    const world = fixture();
+    const events = world.events;
+    events.addModifier({
+        id: 'scoped',
+        eventId: 'trade_boom',
+        category: 'boom',
+        isStorm: false,
+        scope: 'system',
+        systemId: 1,
+        goodId: 'minerals',
+        marginMultiplier: 1.4,
+        speedMultiplier: 1,
+        fuelMultiplier: 1,
+        label: 'minerals only',
+        expiresDay: 100,
+    });
+    assert.equal(events.marginMultiplier({ to: 1, good: 'minerals' }), 1.4);
+    assert.equal(events.marginMultiplier({ to: 1, good: 'medicine' }), 1);
+    assert.equal(events.marginMultiplier({ to: 2, good: 'minerals' }), 1);
+    // A path-scoped storm must not leak onto a different cargo either.
+    events.activeModifiers[0].scope = 'path';
+    events.activeModifiers[0].path = [0, 1];
+    assert.equal(events.marginMultiplier({ path: [0, 1], good: 'minerals' }), 1.4);
+    assert.equal(events.marginMultiplier({ path: [0, 1], good: 'medicine' }), 1);
+});
+
+test('route list, planner and HUD agree on Net/day under an active dispatch', () => {
+    const world = fixture();
+    const { events, routeManager, marketPressure, vehicleManager } = world;
+    const route = routeManager.routes[0];
+    const vehicle = vehicleManager.getVehicle(route.vehicleId);
+    const hud =
+        netDailyIncome(routeManager.routes, vehicleManager.vehicles, 0, events) +
+        1500 * vehicleManager.vehicles.length;
+    const planned = routeNetPerDay(route, vehicle, 0, events);
+    assert.equal(planned, hud, 'planner and HUD use the same net/day basis');
+
+    events.addModifier({
+        id: 'sync',
+        eventId: 'trade_boom',
+        category: 'boom',
+        isStorm: false,
+        scope: 'system',
+        systemId: route.to,
+        goodId: route.good,
+        marginMultiplier: 1.4,
+        speedMultiplier: 1,
+        fuelMultiplier: 1,
+        label: 'sync',
+        expiresDay: 100,
+    });
+    marketPressure.reapply();
+    const hudAfter =
+        netDailyIncome(routeManager.routes, vehicleManager.vehicles, 0, events) +
+        1500 * vehicleManager.vehicles.length;
+    const plannedAfter = routeNetPerDay(route, vehicle, 0, events);
+    assert.equal(plannedAfter, hudAfter);
+    assert.ok(plannedAfter > planned);
+    const preview = previewRoute(
+        {
+            starSystemManager: world.starSystemManager,
+            gameState: world.gameState,
+            vehicleManager: world.vehicleManager,
+            routeManager: world.routeManager,
+            marketPressure,
+            eventManager: events,
+        },
+        0,
+        1,
+        { vehicle }
+    );
+    const option = preview.options.find((o) => o.good === route.good);
+    const candidate = {
+        from: route.from,
+        to: route.to,
+        good: route.good,
+        path: route.path,
+        profit: route.profit,
+    };
+    assert.equal(
+        option.margin,
+        marketPressure.marginWithCounts(candidate, marketPressure.prospectiveCounts(candidate))
+    );
+    assert.equal(option.netPerDay, routeNetPerDay(candidate, vehicle, 0, events, option.margin));
 });
 
 test('expiry, modifier cap and clamping', () => {

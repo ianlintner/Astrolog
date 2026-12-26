@@ -101,16 +101,17 @@ export class UIManager {
         const container = document.getElementById('event-choices');
         container.innerHTML = event.choices
             .map((choice) => {
-                const unaffordable = choice.cost > this.gameState.credits;
+                const cost = Number.isFinite(choice.cost) ? choice.cost : 0;
+                const unaffordable = cost > this.gameState.credits;
                 const disabled = unaffordable ? 'disabled' : '';
                 const note = unaffordable
-                    ? `Requires ${this.formatTitleNumber(choice.cost)} cr`
+                    ? `Requires ${this.formatTitleNumber(cost)} cr`
                     : choice.key === 'B'
                       ? 'Free action — always available'
-                      : `Spend ${this.formatTitleNumber(choice.cost)} cr`;
-                return `<button type="button" class="event-choice" data-event-choice="${choice.key}" ${disabled}>
+                      : `Spend ${this.formatTitleNumber(cost)} cr`;
+                return `<button type="button" class="event-choice" data-event-choice="${UIManager.escapeHtml(choice.key)}" ${disabled}>
                     <strong>${UIManager.escapeHtml(choice.label)}</strong>
-                    <span class="event-cost">${choice.cost ? this.formatNumber(choice.cost) + ' cr' : '0 cr'}</span>
+                    <span class="event-cost">${cost ? this.formatNumber(cost) + ' cr' : '0 cr'}</span>
                     <small>${note}</small>
                 </button>`;
             })
@@ -135,9 +136,9 @@ export class UIManager {
                 (b) =>
                     `<span class="event-chip${b.isStorm ? ' storm' : ''}" title="${UIManager.escapeHtml(
                         b.label
-                    )} until day ${b.expiresDay}">${UIManager.escapeHtml(
+                    )} until day ${Number.isFinite(b.expiresDay) ? b.expiresDay : 0}">${UIManager.escapeHtml(
                         b.label
-                    )} · D${b.expiresDay}</span>`
+                    )} · D${Number.isFinite(b.expiresDay) ? b.expiresDay : 0}</span>`
             )
             .join('');
     }

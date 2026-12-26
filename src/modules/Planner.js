@@ -1,7 +1,7 @@
 // Planner.js - pure, DOM-free route planner model. Predicts a route's economics
 // exactly as RouteManager will run them (shared maths from Economy.js), so the
 // map planner and "Best trades" UI never duplicate game rules.
-import { fuelCost, netPerTrip, tripDays, tripProgress } from './Economy.js';
+import { fuelCost, netPerTrip, routeMargin, tripDays, tripProgress } from './Economy.js';
 import { DEFAULT_TIER } from './VehicleTiers.js';
 
 // The stand-in freighter used when none is idle (matches VehicleManager's default).
@@ -27,9 +27,19 @@ function portsUsed(routes, systemId) {
 
 // Net credits per day for one route: the per-route term the planner ranks by, so
 // the route list and the preview always agree.
-export function routeNetPerDay(route, vehicle, warehouseBonus = 0) {
+export function routeNetPerDay(
+    route,
+    vehicle,
+    warehouseBonus = 0,
+    eventManager = null,
+    marginOverride = null
+) {
+    const margin =
+        marginOverride ?? routeMargin(route) * (eventManager?.marginMultiplier(route) ?? 1);
+    const profit = Math.floor(margin * vehicle.capacity * (1 + warehouseBonus));
     return Math.floor(
-        netPerTrip(route, vehicle, warehouseBonus) * tripProgress(route.path, vehicle.speed)
+        (profit - fuelCost(route.path, eventManager?.fuelMultiplier(route) ?? 1)) *
+            tripProgress(route.path, vehicle.speed, eventManager?.speedMultiplier(route) ?? 1)
     );
 }
 
@@ -50,8 +60,7 @@ function saturationOnExisting(ctx, candidate, counts, activeRoutes) {
     if (!pressure) return 0;
     let erosion = 0;
     for (const route of activeRoutes) {
-        const eventMult = ctx.eventManager?.marginMultiplier(route) ?? 1;
-        const oldMargin = (route.effectiveProfit ?? route.profit ?? 0) * eventMult;
+        const oldMargin = pressure.margin(route);
         const newMargin = pressure.marginWithCounts(route, counts);
         if (newMargin >= oldMargin) continue;
         const assigned = ctx.vehicleManager?.getVehicle?.(route.vehicleId);
@@ -96,7 +105,7 @@ function buildOptions(ctx, from, to, path, vehicle) {
                 warehouseBonus,
                 ctx.eventManager?.fuelMultiplier(route) ?? 1
             ),
-            netPerDay: routeNetPerDay(route, vehicle, warehouseBonus),
+            netPerDay: routeNetPerDay(route, vehicle, warehouseBonus, ctx.eventManager, margin),
             deltaNetPerDay: Math.round(net - erosion),
             saturation: erosion > 0 ? Math.round(erosion) : 0,
         });

@@ -87,6 +87,33 @@ test('AS-LIVING: dispatch pauses the clock, syncs the UI and resumes on choice',
     expect(await page.evaluate(() => window.__astrolog.gameState.day)).toBeGreaterThan(day);
 });
 
+test('AS-LIVING: the real day loop triggers a dispatch and pauses motion', async ({ page }) => {
+    await boot(page);
+    // Arm the cadence without calling triggerEvent directly: the day loop must
+    // be the one that notices, opens the modal and freezes the visual clock.
+    await page.evaluate(() => {
+        const game = window.__astrolog;
+        game.eventManager.nextEventDay = game.gameState.day + 1;
+    });
+    await page.clock.runFor(5_000);
+    await expect(page.locator('#event-modal')).toBeVisible();
+    const state = await page.evaluate(() => ({
+        day: window.__astrolog.gameState.day,
+        pending: window.__astrolog.eventManager.pendingEvent,
+        frozen: window.__astrolog.frozenDayProgress,
+        running: window.__astrolog.charter.isRunning,
+    }));
+    expect(state.pending).not.toBeNull();
+    expect(state.frozen).not.toBeNull();
+    await page.clock.runFor(15_000);
+    expect(await page.evaluate(() => window.__astrolog.gameState.day)).toBe(state.day);
+    await page.locator('[data-event-choice="B"]').click();
+    await expect(page.locator('#event-modal')).toBeHidden();
+    expect(await page.evaluate(() => window.__astrolog.frozenDayProgress)).toBeNull();
+    await page.clock.runFor(5_000);
+    expect(await page.evaluate(() => window.__astrolog.gameState.day)).toBeGreaterThan(state.day);
+});
+
 test('AS-LIVING: unaffordable A is rejected by the manager, not just the button', async ({
     page,
 }) => {
