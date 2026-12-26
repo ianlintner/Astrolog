@@ -719,3 +719,119 @@ test('restore() validates and caps saved dispatch state', () => {
         error: 'Insufficient credits',
     });
 });
+
+test('rival routes are exempt from the player dispatch multipliers, including after loading an old save', () => {
+    const world = fixture();
+    const { events, marketPressure } = world;
+    const rival = world.aiCompetitorManager.aiPlayers[0];
+    // A rival route on the very lane and good a 'all'-scope dispatch hits.
+    const rivalRoute = {
+        id: 'ai_route_0',
+        from: 0,
+        to: 1,
+        good: 'minerals',
+        vehicleId: 'ai_vehicle_0',
+        path: [0, 1],
+        buyPrice: 10,
+        sellPrice: 50,
+        profit: 40,
+        tripDays: 2,
+        active: true,
+        hasExclusiveRights: false,
+        owner: 'rival',
+    };
+    rival.routes.push(rivalRoute);
+    rival.vehicle = { id: 'ai_vehicle_0' };
+    // A player route on the same lane — the control that DOES see the modifiers.
+    const playerRoute = world.routeManager.routes[0];
+    assert.equal(playerRoute.owner, 'player');
+    world.gameState.credits = 100000;
+    events.addModifier({
+        id: 'rival_exempt',
+        eventId: 'fuel_subsidy',
+        category: 'contract',
+        isStorm: false,
+        scope: 'all',
+        systemId: 0,
+        goodId: null,
+        marginMultiplier: 1.5,
+        speedMultiplier: 0.7,
+        fuelMultiplier: 0.65,
+        label: 'all-scope dispatch',
+        expiresDay: 100,
+    });
+    assert.equal(events.marginMultiplier(rivalRoute), 1);
+    assert.equal(events.speedMultiplier(rivalRoute), 1);
+    assert.equal(events.fuelMultiplier(rivalRoute), 1);
+    assert.equal(events.marginMultiplier(playerRoute), 1.5);
+    assert.equal(events.speedMultiplier(playerRoute), 0.7);
+    assert.equal(events.fuelMultiplier(playerRoute), 0.65);
+    // Market pressure must not leak the player's dispatch margin into a rival's
+    // cached effectiveProfit.
+    marketPressure.sourceFns = [
+        () => world.routeManager.routes,
+        () => world.aiCompetitorManager.aiPlayers.flatMap((ai) => ai.routes),
+    ];
+    marketPressure.refresh();
+    assert.equal(rivalRoute.effectiveProfit, Math.floor(rivalRoute.profit * marketPressure.factor(rivalRoute)));
+    assert.ok(playerRoute.effectiveProfit > Math.floor(playerRoute.profit * marketPressure.factor(playerRoute)));
+
+    // Old save: ownership is absent from the serialized routes; restore must
+    // stamp it from the list the route was loaded from, never guess by id.
+    const manager = new SaveManager();
+    const playerMgr = { routes: [] };
+    manager.restoreRoutes(playerMgr, [
+        {
+            id: 'ai0_route_0',
+            from: 0,
+            to: 1,
+            good: 'minerals',
+            vehicleId: 0,
+            path: [0, 1],
+            buyPrice: 10,
+            sellPrice: 50,
+            profit: 40,
+            tripDays: 2,
+            active: true,
+            hasExclusiveRights: false,
+        },
+    ]);
+    assert.equal(playerMgr.routes[0].owner, 'player');
+    const aiMgr = { aiPlayers: [] };
+    manager.restoreAIPlayers(aiMgr, [
+        {
+            id: 0,
+            name: 'Rival',
+            credits: 0,
+            aggression: 0.5,
+            efficiency: 0.8,
+            depots: {},
+            warehouses: {},
+            vehicles: [],
+            routes: [
+                {
+                    id: 'route_0',
+                    from: 0,
+                    to: 1,
+                    good: 'minerals',
+                    vehicleId: 'ai_vehicle_0',
+                    path: [0, 1],
+                    buyPrice: 10,
+                    sellPrice: 50,
+                    profit: 40,
+                    tripDays: 2,
+                    active: true,
+                    hasExclusiveRights: false,
+                },
+            ],
+            tradeRights: [],
+        },
+    ]);
+    const restoredRival = aiMgr.aiPlayers[0].routes[0];
+    assert.equal(restoredRival.owner, 'rival');
+    assert.equal(events.marginMultiplier(restoredRival), 1);
+    assert.equal(events.speedMultiplier(restoredRival), 1);
+    assert.equal(events.fuelMultiplier(restoredRival), 1);
+    // The player's restored legacy route (no owner) does see the dispatch.
+    assert.equal(events.marginMultiplier(playerMgr.routes[0]), 1.5);
+});

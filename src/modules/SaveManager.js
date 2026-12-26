@@ -198,6 +198,7 @@ export class SaveManager {
             tripDays: r.tripDays ?? tripDays(r.path),
             active: r.active,
             hasExclusiveRights: r.hasExclusiveRights,
+            owner: r.owner ?? 'player',
         }));
     }
 
@@ -232,6 +233,7 @@ export class SaveManager {
                 tripDays: r.tripDays ?? tripDays(r.path),
                 active: r.active,
                 hasExclusiveRights: r.hasExclusiveRights,
+                owner: r.owner ?? 'rival',
             })),
             tradeRights: ai.tradeRights.map((tr) => ({ ...tr })),
         }));
@@ -298,6 +300,13 @@ export class SaveManager {
      * @param {Object} routeManager - RouteManager instance to restore
      * @param {Array} savedRoutes - Saved routes data
      */
+    routeOwner(r, listOwner) {
+        // Persist ownership; legacy saves without it take the owner of the
+        // list the route was loaded from. Never inferred from the id shape.
+        if (r.owner === 'player' || r.owner === 'rival') return r.owner;
+        return listOwner;
+    }
+
     restoreRoutes(routeManager, savedRoutes) {
         routeManager.routes = savedRoutes.map((r) => ({
             id: r.id,
@@ -312,6 +321,7 @@ export class SaveManager {
             tripDays: r.tripDays ?? tripDays(r.path),
             active: r.active,
             hasExclusiveRights: r.hasExclusiveRights,
+            owner: this.routeOwner(r, 'player'),
         }));
     }
 
@@ -351,6 +361,7 @@ export class SaveManager {
                 tripDays: r.tripDays ?? tripDays(r.path),
                 active: r.active,
                 hasExclusiveRights: r.hasExclusiveRights,
+                owner: this.routeOwner(r, 'rival'),
             })),
             tradeRights: ai.tradeRights.map((tr) => ({ ...tr })),
         }));

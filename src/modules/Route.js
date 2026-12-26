@@ -78,6 +78,8 @@ export class RouteManager {
             tripDays: tripDays(path, this.eventManager?.speedMultiplier?.({ path, to: toId }) ?? 1),
             active: true,
             hasExclusiveRights: false,
+            // Dispatch modifiers are the player's; rubric: Events.applies().
+            owner: 'player',
         };
 
         this.routes.push(route);

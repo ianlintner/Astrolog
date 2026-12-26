@@ -408,8 +408,14 @@ export class EventManager {
     // system (the destination the cargo is sold at); 'path' hits every route
     // that touches the system anywhere — origin, intermediate hop or
     // destination. A modifier with a goodId only ever hits that cargo.
+    //
+    // Rivals are exempt: dispatch modifiers are the player's and never touch
+    // a route stamped `owner: 'rival'`. Ownership is stamped when a route is
+    // created and when a save is restored (SaveManager) — never guessed from
+    // the id shape — so a route with no owner is treated as the player's.
     applies(modifier, route) {
         if (!modifier || !route) return false;
+        if (route.owner === 'rival') return false;
         if (modifier.goodId != null && modifier.goodId !== route.good) return false;
         if (modifier.scope === 'all') return true;
         if (modifier.scope === 'system') return modifier.systemId === route.to;
