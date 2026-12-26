@@ -1690,3 +1690,117 @@ button:active {
         overscroll-behavior: contain;
     }
 }
+
+/* AS-LIVING: Galactic Dispatch — paused-clock choice modal. */
+#event-modal {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    background: rgba(4, 8, 20, 0.78);
+    padding: 16px;
+}
+#event-modal.open {
+    display: flex;
+}
+#event-modal .event-modal-content {
+    width: min(640px, 100%);
+    max-height: min(620px, calc(100dvh - 32px));
+    overflow-y: auto;
+    border: 1px solid #79a7d8;
+    box-shadow: 0 0 32px rgba(76, 156, 226, 0.28);
+}
+#event-modal .event-kicker {
+    color: #8fc7ff;
+    font-size: 11px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+}
+#event-modal .event-target {
+    color: #f3d894;
+    font-size: 13px;
+}
+#event-choices {
+    display: grid;
+    gap: 10px;
+    margin-top: 14px;
+}
+.event-choice {
+    display: block;
+    width: 100%;
+    text-align: left;
+    padding: 12px 14px;
+    border: 1px solid #4e7ba8;
+    background: #101b2c;
+    color: #e8f2ff;
+    cursor: pointer;
+    font: inherit;
+    min-height: 56px;
+}
+.event-choice:hover:not(:disabled) {
+    background: #1a2f49;
+}
+.event-choice:disabled {
+    cursor: not-allowed;
+    opacity: 0.55;
+}
+.event-choice strong {
+    display: block;
+    color: #a9dcff;
+}
+.event-choice .event-cost {
+    float: right;
+    color: #f3d894;
+}
+.event-choice small {
+    display: block;
+    color: #b8c8d8;
+}
+.event-choice:disabled small {
+    color: #ff9b9b;
+}
+.event-error {
+    color: #ff9b9b;
+    margin-top: 10px;
+}
+#event-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 6px;
+}
+.event-chip {
+    display: inline-block;
+    padding: 2px 5px;
+    border: 1px solid #4e7ba8;
+    border-radius: 3px;
+    font-size: 10px;
+    line-height: 14px;
+    color: #cfe6ff;
+    background: #111f32;
+}
+.event-chip.storm {
+    border-color: #e08a5a;
+    color: #ffd0b1;
+}
+@media (max-width: 600px) {
+    #event-modal {
+        padding: 8px;
+    }
+    #event-modal .event-modal-content {
+        width: 100%;
+        max-height: calc(100dvh - 16px);
+        padding: 12px;
+    }
+    #event-choices {
+        gap: 8px;
+    }
+}
+@media (max-height: 360px) and (min-width: 601px) {
+    #event-modal .event-modal-content {
+        max-height: calc(100dvh - 8px);
+        padding: 8px 12px;
+    }
+}

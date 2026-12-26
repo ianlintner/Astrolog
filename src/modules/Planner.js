@@ -52,7 +52,7 @@ function saturationOnExisting(ctx, candidate, counts, activeRoutes) {
     for (const route of activeRoutes) {
         const eventMult = ctx.eventManager?.marginMultiplier(route) ?? 1;
         const oldMargin = (route.effectiveProfit ?? route.profit ?? 0) * eventMult;
-        const newMargin = pressure.marginWithCounts(route, counts) * eventMult;
+        const newMargin = pressure.marginWithCounts(route, counts);
         if (newMargin >= oldMargin) continue;
         const assigned = ctx.vehicleManager?.getVehicle?.(route.vehicleId);
         if (!assigned) continue;

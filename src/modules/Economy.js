@@ -211,14 +211,23 @@ export class MarketPressure {
                         counts.lanes,
                         counts.exportMarkets,
                         counts.importMarkets
-                    ) * (this.eventManager?.marginMultiplier(route) ?? 1)
+                    ) *
+                    (this.eventManager?.marginMultiplier(route) ?? 1)
             )
         );
     }
 
     // Cache the current margin on every route so earnings and the UI share it.
     apply(routes) {
-        for (const route of routes) route.effectiveProfit = this.margin(route);
+        // Store the pressure-only margin: dispatch multipliers are applied by
+        // margin()/marginWithCounts() and every spender, so they are counted
+        // exactly once whether or not the route cache is present.
+        for (const route of routes) {
+            route.effectiveProfit = Math.max(
+                1,
+                Math.floor((route?.profit ?? 0) * this.factor(route))
+            );
+        }
     }
 
     refresh() {

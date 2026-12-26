@@ -10,7 +10,6 @@ export const EVENT_CADENCE_JITTER = 5;
 
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 
-
 function depotSystems(world) {
     const depots = world?.gameState?.depots ?? {};
     return Object.keys(depots)
@@ -33,7 +32,8 @@ function systemGoodImporter(world, rng, preferredGoods = null) {
     for (const system of systems) {
         if (!depots.includes(system.id)) continue;
         for (const good of goodsOf(system, 'imports')) {
-            if (!preferredGoods || preferredGoods.includes(good.id)) candidates.push({ system, good });
+            if (!preferredGoods || preferredGoods.includes(good.id))
+                candidates.push({ system, good });
         }
     }
     const pool = candidates.length ? candidates : [];
@@ -41,7 +41,8 @@ function systemGoodImporter(world, rng, preferredGoods = null) {
         for (const system of systems) {
             for (const good of goodsOf(system, 'imports')) {
                 if (preferredGoods && !preferredGoods.includes(good.id)) continue;
-                if (depots.some((id) => reachable(world, id, system.id))) pool.push({ system, good });
+                if (depots.some((id) => reachable(world, id, system.id)))
+                    pool.push({ system, good });
             }
         }
     }
@@ -221,16 +222,21 @@ const DISPATCHES = Object.freeze({
             const systems = world?.starSystemManager?.starSystems ?? [];
             const owned = depotSystems(world);
             const preferred = systems.filter(
-                (s) => !owned.includes(s.id) && goodsOf(s, 'imports').some((g) => ['medicine', 'food'].includes(g.id))
+                (s) =>
+                    !owned.includes(s.id) &&
+                    goodsOf(s, 'imports').some((g) => ['medicine', 'food'].includes(g.id))
             );
             const pool = preferred.length
                 ? preferred
-                : systems.filter((s) => goodsOf(s, 'imports').some((g) => ['medicine', 'food'].includes(g.id)));
+                : systems.filter((s) =>
+                      goodsOf(s, 'imports').some((g) => ['medicine', 'food'].includes(g.id))
+                  );
             const system = pool.length
                 ? rng.pick(pool)
                 : [...systems].sort((a, b) => (b.population ?? 0) - (a.population ?? 0))[0];
-            const good =
-                goodsOf(system, 'imports').find((g) => ['medicine', 'food'].includes(g.id)) ?? { id: 'medicine' };
+            const good = goodsOf(system, 'imports').find((g) =>
+                ['medicine', 'food'].includes(g.id)
+            ) ?? { id: 'medicine' };
             return { systemId: system?.id ?? 0, goodId: good.id };
         },
         choiceA: (target, day) => ({
@@ -426,9 +432,19 @@ export class EventManager {
         const dispatch = DISPATCHES[event.id];
         const day = world?.gameState?.day ?? event.offeredDay;
         const outcome =
-            letter === 'A' ? dispatch.choiceA(event.target, day) : dispatch.choiceB(event.target, day);
+            letter === 'A'
+                ? dispatch.choiceA(event.target, day)
+                : dispatch.choiceB(event.target, day);
 
-        if (letter === 'A') world.gameState.credits -= choice.cost;
+        if (letter === 'A') {
+            world.gameState.credits -= choice.cost;
+            // Shielding escorts cancel an active storm from this same dispatch.
+            if (event.id === 'solar_storm') {
+                this.activeModifiers = this.activeModifiers.filter(
+                    (m) => !(m.eventId === 'solar_storm' && m.isStorm)
+                );
+            }
+        }
         if (outcome.credits) world.gameState.earn(outcome.credits);
         if (outcome.freeDepot !== undefined) {
             if (world.gameState.getDepotCount(outcome.freeDepot) === 0) {
@@ -475,7 +491,7 @@ export class EventManager {
 
     restore(data) {
         if (!data || typeof data !== 'object') return;
-        this.rng.setState(data.rngState ?? ((42 ^ 0x9e3779b9) >>> 0));
+        this.rng.setState(data.rngState ?? (42 ^ 0x9e3779b9) >>> 0);
         this.nextEventDay = data.nextEventDay ?? FIRST_EVENT_DAY;
         this.lastEventId = data.lastEventId ?? null;
         this.resolvedCount = data.resolvedCount ?? 0;

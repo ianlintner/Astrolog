@@ -267,7 +267,12 @@ function answerEvent(world, policy) {
     const event = events.pendingEvent;
     const costA = event.choices.find((c) => c.key === 'A')?.cost ?? Infinity;
     const routes = activePlayerRoutes(world);
-    const touching = routes.filter((r) => r.to === event.target.systemId || r.from === event.target.systemId || (r.path ?? []).includes(event.target.systemId)).length;
+    const touching = routes.filter(
+        (r) =>
+            r.to === event.target.systemId ||
+            r.from === event.target.systemId ||
+            (r.path ?? []).includes(event.target.systemId)
+    ).length;
     const worthwhile =
         event.id === 'trade_boom' ||
         event.id === 'fuel_subsidy' ||
@@ -525,7 +530,15 @@ function formatTable(report) {
         return report.charters.map(formatTable).join('\n\n');
     }
     const rows = [
-        ['policy', 'win rate', 'median win day', 'median final cr', 'bankruptcies', 'rival routes', 'events'],
+        [
+            'policy',
+            'win rate',
+            'median win day',
+            'median final cr',
+            'bankruptcies',
+            'rival routes',
+            'events',
+        ],
         ...Object.entries(report.policies).map(([name, s]) => [
             name,
             `${pct(s.winRate)} (${s.wins}/${s.seeds})`,

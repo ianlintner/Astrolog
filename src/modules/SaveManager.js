@@ -22,7 +22,7 @@ export function migrateSaveData(parsed, currentVersion = SAVE_VERSION) {
     if (parsed.version < 7) {
         const savedDay = parsed.gameState?.day ?? 1;
         parsed.events = {
-            rngState: (((parsed.rng?.seed ?? 42) ^ 0x9e3779b9) >>> 0),
+            rngState: ((parsed.rng?.seed ?? 42) ^ 0x9e3779b9) >>> 0,
             nextEventDay: savedDay < 14 ? 14 : savedDay + 5,
             lastEventId: null,
             resolvedCount: 0,

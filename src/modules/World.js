@@ -3,7 +3,6 @@
 // so the two can never drift apart.
 import { BALANCE } from './balance.js';
 import { dailyUpkeep, netPerTrip, tripDays } from './Economy.js';
-import { EventManager } from './Events.js';
 
 // The default starter freighter, used only to compare candidate routes. No RNG.
 const STARTER = Object.freeze({
