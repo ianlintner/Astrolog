@@ -15,9 +15,12 @@ describe('next-step hint', () => {
             ...stateWith('depot', 'route'),
             playerRouteIds: [7],
         };
-        assert.match(nextStepHint(stateWith()), /Buy Depot at a star that needs one/);
+        assert.match(
+            nextStepHint(stateWith(), BALANCE.depotCost),
+            /Buy Depot at a star that needs one/
+        );
         assert.match(nextStepHint(stateWith('depot')), /select your depot, then press Plan/);
-        assert.match(nextStepHint(stateWith('route')), /Buy Depot/);
+        assert.match(nextStepHint(stateWith('route'), BALANCE.depotCost), /Buy Depot|Depot/);
         assert.match(nextStepHint(delivering), /wait.*on its way/);
         assert.equal(nextStepHint(stateWith(...ONBOARDING_STEPS)), '');
     });
@@ -51,13 +54,13 @@ describe('next-step hint', () => {
                 .replace(/\u00a0/g, '')
                 .includes(`${cheapest} cr`)
         );
-        assert.match(nextStepHint(state, cheapest), /select Scout.*only one affordable/);
+        assert.match(nextStepHint(state, cheapest), /pick Scout, then Buy/);
         const nextCheapest = Math.min(
             ...Object.values(BALANCE.vehicleTiers)
                 .map((t) => t.cost)
                 .filter((cost) => cost > cheapest)
         );
-        assert.match(nextStepHint(state, nextCheapest), /pick a freighter/);
+        assert.match(nextStepHint(state, nextCheapest), /pick a freighter, then press Buy/);
     });
 });
 

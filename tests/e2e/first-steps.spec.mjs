@@ -31,6 +31,12 @@ test('first steps: the checklist says how, and a second depot is refused', async
     expect(await hint.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThan(
         11.9
     );
+    // The full sentence must be readable, not ellipsised (Round 1 review).
+    const fit = await hint.evaluate((el) => ({
+        scrollWidth: el.scrollWidth,
+        clientWidth: el.clientWidth,
+    }));
+    expect(fit.scrollWidth, 'the onboarding hint is clipped').toBeLessThanOrEqual(fit.clientWidth);
     await shot(page, 'first-steps-1280.png');
 
     // The starting star already has a depot.

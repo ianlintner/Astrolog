@@ -48,7 +48,12 @@ export class OnboardingPanel {
         }
         // Runs every day tick: only touch the live region when the advice changes.
         const hint = nextStepHint(state, charter.credits, charter.ctx ?? null);
-        if (this.hint.textContent !== hint) this.hint.textContent = hint;
+        if (this.hint.textContent !== hint) {
+            this.hint.textContent = hint;
+            // The hint wraps to two lines; expose the whole sentence on hover
+            // without relying on an ellipsis that would hide the control name.
+            this.hint.title = hint;
+        }
         // The charter progress line is intentionally absent here: #charter-hud
         // already renders it directly above this checklist.
     }

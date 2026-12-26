@@ -36,6 +36,12 @@ test('first steps on a phone: the drawer says how, and a second depot is refused
     expect(await hint.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThan(
         11.9
     );
+    // The full sentence must be readable on a phone drawer too.
+    const fit = await hint.evaluate((el) => ({
+        scrollWidth: el.scrollWidth,
+        clientWidth: el.clientWidth,
+    }));
+    expect(fit.scrollWidth, 'the onboarding hint is clipped').toBeLessThanOrEqual(fit.clientWidth);
     await shot(page, 'first-steps-390.png');
 
     // The starting star already has a depot.

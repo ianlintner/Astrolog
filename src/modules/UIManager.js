@@ -94,6 +94,7 @@ export class UIManager {
                 starSystemManager: this.starSystemManager,
                 vehicleManager: this.vehicleManager,
                 routeManager: this.routeManager,
+                selectedTierId: this.selectedTierId,
             },
         });
     }
@@ -165,6 +166,7 @@ export class UIManager {
         const tier = getTier(tierId);
         this.selectedTierId = tier.id;
         this.refreshTierPanel();
+        this.refreshOnboardingPanel();
     }
 
     // The comparison route: the best active player route, or the planner's best
@@ -334,6 +336,9 @@ export class UIManager {
         this.selectedSystem = system;
         this.updateSelectedSystemUI();
         this.updateRouteSelectors();
+        // The hint names the selected star (buy here / press Plan here), so it
+        // must follow the selection rather than wait for the next day tick.
+        this.refreshOnboardingPanel();
     }
 
     buyDepot(button) {
