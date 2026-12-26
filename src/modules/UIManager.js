@@ -82,42 +82,97 @@ export class UIManager {
             if (!button || button.disabled) return;
             this.onEventChoice?.(button.dataset.eventChoice);
         });
+        // Keep keyboard focus inside the dialog while it is open.
+        modal.addEventListener('keydown', (event) => {
+            if (event.key !== 'Tab') return;
+            const buttons = [...modal.querySelectorAll('[data-event-choice]:not([disabled])')];
+            if (!buttons.length) return;
+            const first = buttons[0];
+            const last = buttons[buttons.length - 1];
+            const current = document.activeElement;
+            if (!buttons.includes(current)) {
+                event.preventDefault();
+                first.focus();
+            } else if (event.shiftKey && current === first) {
+                event.preventDefault();
+                last.focus();
+            } else if (!event.shiftKey && current === last) {
+                event.preventDefault();
+                first.focus();
+            }
+        });
+    }
+
+    // Everything behind the dispatch dialog is inert while it is open: the
+    // game container and the fixed Help/Mute buttons cannot be focused,
+    // clicked or tabbed to. #event-modal sits above them (z-index).
+    setBackgroundInert(open) {
+        const background = ['game-container', 'help-button', 'btn-mute', 'toasts'];
+        for (const id of background) {
+            const element = document.getElementById(id);
+            if (!element) continue;
+            if (open) {
+                element.setAttribute('inert', '');
+                element.setAttribute('aria-hidden', 'true');
+            } else {
+                element.removeAttribute('inert');
+                element.removeAttribute('aria-hidden');
+            }
+        }
+        document.body?.classList?.toggle('event-modal-open', !!open);
     }
 
     renderEventModal() {
         const modal = document.getElementById('event-modal');
         if (!modal) return;
         const event = this.eventManager?.pendingEvent;
-        modal.classList.toggle('open', !!event);
-        if (!event) return;
-        document.getElementById('event-kicker').textContent =
-            `GALACTIC DISPATCH · DAY ${this.gameState.day}`;
+        const open = !!event;
+        const wasOpen = modal.classList.contains('open');
+        modal.classList.toggle('open', open);
+        if (!open) {
+            if (wasOpen) this.setBackgroundInert(false);
+            this.eventWasOpen = false;
+            return;
+        }
+        const day = this.gameState.day;
+        document.getElementById('event-kicker').textContent = `GALACTIC DISPATCH · DAY ${day}`;
         document.getElementById('event-title').textContent = event.title;
         document.getElementById('event-description').textContent = event.description;
-        document.getElementById('event-target').textContent =
-            event.goodId != null
-                ? `Target: system ${event.systemId} · ${event.goodId}`
-                : `Target: system ${event.systemId}`;
+        const targetParts = [`system ${event.systemId}`];
+        if (event.goodId != null) targetParts.push(String(event.goodId));
+        if (event.target?.systemName)
+            targetParts[0] = `${event.target.systemName} (#${event.systemId})`;
+        document.getElementById('event-target').textContent = `Target: ${targetParts.join(' · ')}`;
         const container = document.getElementById('event-choices');
-        container.innerHTML = event.choices
-            .map((choice) => {
-                const cost = Number.isFinite(choice.cost) ? choice.cost : 0;
-                const unaffordable = cost > this.gameState.credits;
-                const disabled = unaffordable ? 'disabled' : '';
-                const note = unaffordable
-                    ? `Requires ${this.formatTitleNumber(cost)} cr`
-                    : choice.key === 'B'
-                      ? 'Free action — always available'
-                      : `Spend ${this.formatTitleNumber(cost)} cr`;
-                return `<button type="button" class="event-choice" data-event-choice="${UIManager.escapeHtml(choice.key)}" ${disabled}>
-                    <strong>${UIManager.escapeHtml(choice.label)}</strong>
-                    <span class="event-cost">${cost ? this.formatNumber(cost) + ' cr' : '0 cr'}</span>
-                    <small>${note}</small>
+        container.innerHTML = UIManager.eventChoiceViews(event.choices, this.gameState.credits)
+            .map((view) => {
+                const detail = view.description
+                    ? `<small class="event-effect">${UIManager.escapeHtml(view.description)}</small>`
+                    : '';
+                return `<button type="button" class="event-choice" data-event-choice="${UIManager.escapeHtml(view.key)}" ${
+                    view.disabled ? 'disabled' : ''
+                } aria-disabled="${view.disabled}">
+                    <span class="event-choice-head"><strong>${UIManager.escapeHtml(
+                        view.label
+                    )}</strong><span class="event-cost">${UIManager.escapeHtml(
+                        view.costText
+                    )}</span></span>
+                    ${detail}<small class="event-note">${UIManager.escapeHtml(view.note)}</small>
                 </button>`;
             })
             .join('');
         const error = document.getElementById('event-error');
-        error.hidden = true;
+        if (!error.hidden) {
+            error.hidden = true;
+            error.textContent = '';
+        }
+        this.setBackgroundInert(true);
+        // Move focus into the dialog (first enabled choice) whenever it opens.
+        if (!wasOpen || !modal.contains(document.activeElement)) {
+            const first = container.querySelector('[data-event-choice]:not([disabled])');
+            first?.focus?.({ preventScroll: true });
+        }
+        this.eventWasOpen = true;
     }
 
     showEventError(message) {
@@ -617,6 +672,35 @@ export class UIManager {
 
     isCharterOverlayOpen() {
         return this.overlayOpen;
+    }
+
+    // DOM-free view of both dispatch choices: the trade-off in exact numbers.
+    // Choice B is always free (cost 0) and is never disabled, even when the
+    // player is in the red; only Choice A can be unaffordable.
+    static eventChoiceViews(choices, credits) {
+        const cursor = Number.isFinite(credits) ? credits : 0;
+        return (choices ?? []).map((choice) => {
+            const key = String(choice.key);
+            const cost = key === 'B' ? 0 : Number.isFinite(choice.cost) ? choice.cost : 0;
+            const unaffordable = key === 'A' && cost > cursor;
+            const format = (value) =>
+                String(Math.floor(value)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+            const description = choice.description ?? '';
+            const price = cost > 0 ? `${format(cost)} cr` : '0 cr';
+            const effect = description || (key === 'B' ? 'Free action — always available' : '');
+            const note = unaffordable
+                ? `Requires ${format(cost)} cr — you have ${format(Math.max(0, cursor))} cr`
+                : `${effect}${effect ? ' · ' : ''}${cost > 0 ? `costs ${price}` : 'free'}`;
+            return {
+                key,
+                label: choice.label ?? '',
+                cost,
+                description,
+                costText: price,
+                disabled: unaffordable,
+                note,
+            };
+        });
     }
 
     // DOM-free helpers, unit-tested for ranked order and best-run wording.

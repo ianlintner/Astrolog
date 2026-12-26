@@ -75,7 +75,7 @@ export class RouteManager {
             buyPrice: exportGood.price,
             sellPrice: importGood.price,
             profit: profit,
-            tripDays: tripDays(path),
+            tripDays: tripDays(path, this.eventManager?.speedMultiplier?.({ path, to: toId }) ?? 1),
             active: true,
             hasExclusiveRights: false,
         };
@@ -132,10 +132,9 @@ export class RouteManager {
                     const toWarehouse = this.gameState.getWarehouseCount(route.to);
                     const warehouseBonus = (fromWarehouse + toWarehouse) * 0.1;
 
-                    const earned = Math.floor(
-                        deliveryProfit(route, vehicle, warehouseBonus) *
-                            (this.eventManager?.marginMultiplier(route) ?? 1)
-                    );
+                    // effectiveProfit already carries today's dispatch margin
+                    // (MarketPressure.apply); deliveryProfit reads it directly.
+                    const earned = deliveryProfit(route, vehicle, warehouseBonus);
                     this.gameState.earn(earned);
                     // Fuel is a per-trip running cost and may overdraw credits.
                     const fuel = fuelCost(

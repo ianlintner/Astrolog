@@ -14,7 +14,7 @@
 import { pathToFileURL } from 'node:url';
 import { BALANCE, CHARTERS, getCharter } from '../src/modules/balance.js';
 import { Charter } from '../src/modules/Charter.js';
-import { MarketPressure, netPerTrip, tripProgress } from '../src/modules/Economy.js';
+import { MarketPressure, eventAccessors, fuelCost, tripProgress } from '../src/modules/Economy.js';
 import { AICompetitorManager } from '../src/modules/AICompetitor.js';
 import { GameState } from '../src/modules/GameState.js';
 import { Random } from '../src/modules/Random.js';
@@ -180,17 +180,25 @@ export function bestAvailableRoute(world, vehicle, budget) {
                 const outlay = depotsNeeded * BALANCE.depotCost;
                 if (outlay > budget) continue;
 
-                // Only the hop count matters to the maths, so a stand-in path is enough.
+                // The real BFS path: dispatch modifiers are keyed on the systems
+                // a route touches (origin, destination, intermediate hops).
+                const path = starSystemManager.findPath(from.id, to.id);
+                if (!path) continue;
                 const candidate = {
                     from: from.id,
                     to: to.id,
                     good: exp.id,
                     profit: imp.price - exp.price,
-                    path: new Array(reach.get(to.id) + 1),
+                    path,
                 };
                 candidate.effectiveProfit = marketPressure.margin(candidate);
+                // Rank with the same dispatch modifiers the route will be paid
+                // under: storm speed, fuel rebate and margin multipliers.
+                const events = eventAccessors(candidate, world.eventManager);
+                const margin = candidate.effectiveProfit;
                 const netPerDay =
-                    netPerTrip(candidate, vehicle) * tripProgress(candidate.path, vehicle.speed);
+                    (margin * vehicle.capacity - fuelCost(path, events.fuel)) *
+                    tripProgress(path, vehicle.speed, events.speed);
                 if (netPerDay > 0 && (!best || netPerDay > best.netPerDay)) {
                     best = {
                         from: from.id,
@@ -266,8 +274,7 @@ function answerEvent(world, policy) {
     if (!events?.pendingEvent) return;
     const event = events.pendingEvent;
     const costA = event.choices.find((c) => c.key === 'A')?.cost ?? Infinity;
-    const routes = activePlayerRoutes(world);
-    const touching = routes.filter(
+    const touching = activePlayerRoutes(world).filter(
         (r) =>
             r.to === event.target.systemId ||
             r.from === event.target.systemId ||
@@ -282,6 +289,28 @@ function answerEvent(world, policy) {
     const choice = policy === 'greedy' && affordable && worthwhile ? 'A' : 'B';
     const result = events.resolveChoice(choice, world);
     if (result.ok) world.marketPressure.reapply();
+}
+
+// The greedy policy's answer ('A' or 'B') for the pending dispatch, as the
+// card contract states it: buy A only when the reserve survives the cost AND
+// the dispatch is one the charter can use.
+export function greedyEventChoice(world) {
+    const event = world.eventManager?.pendingEvent;
+    if (!event) return 'B';
+    const costA = event.choices.find((c) => c.key === 'A')?.cost ?? Infinity;
+    const touching = activePlayerRoutes(world).filter(
+        (r) =>
+            r.to === event.target.systemId ||
+            r.from === event.target.systemId ||
+            (r.path ?? []).includes(event.target.systemId)
+    ).length;
+    const worthwhile =
+        event.id === 'trade_boom' ||
+        event.id === 'fuel_subsidy' ||
+        (event.id === 'solar_storm' && touching >= 1) ||
+        (event.id === 'emergency_medical' && world.gameState.getTotalDepots() < 6);
+    const affordable = costA <= world.gameState.credits - BALANCE.aiFleetReserve;
+    return affordable && worthwhile ? 'A' : 'B';
 }
 
 const POLICY_TURNS = {
@@ -424,6 +453,22 @@ export function simulate({
 // EXPRESS_BANDS, plus the cross-charter "harder but not impossible" comparison.
 export const MIN_EVENTS = Object.freeze({ standard: 3, express: 2 });
 
+// Every policy in a report must resolve the minimum median number of
+// dispatches for its charter (Standard 3, Express 2).
+export function eventFloorFailures(report, charterId) {
+    // A minimal fixture may omit the charter id; it is then a standard report.
+    const minEvents = MIN_EVENTS[charterId ?? 'standard'] ?? 0;
+    const failures = [];
+    for (const [name, summary] of Object.entries(report.policies ?? {})) {
+        if ((summary.medianEventsResolved ?? 0) < minEvents) {
+            failures.push(
+                `${name} resolves median ${summary.medianEventsResolved} dispatches, need >= ${minEvents}`
+            );
+        }
+    }
+    return failures;
+}
+
 export function checkReport(report, bands = CHECK_BANDS, expressBands = EXPRESS_BANDS) {
     if (report.charters) {
         const standard = report.charters.find((r) => r.charter.id === 'standard');
@@ -446,14 +491,7 @@ export function checkReport(report, bands = CHECK_BANDS, expressBands = EXPRESS_
     }
     const failures = [];
     const { idle, greedy } = report.policies;
-    const minEvents = MIN_EVENTS[report.charter?.id] ?? 0;
-    for (const [name, summary] of Object.entries(report.policies)) {
-        if ((summary.medianEventsResolved ?? 0) < minEvents) {
-            failures.push(
-                `${name} resolves median ${summary.medianEventsResolved} dispatches, need >= ${minEvents}`
-            );
-        }
-    }
+    failures.push(...eventFloorFailures(report, report.charter?.id));
 
     if (idle) {
         const lossRate = 1 - idle.winRate;
@@ -490,6 +528,7 @@ export function checkReport(report, bands = CHECK_BANDS, expressBands = EXPRESS_
 export function checkExpressReport(report, bands = EXPRESS_BANDS, standardGreedyWinRate = null) {
     const failures = [];
     const { idle, greedy } = report.policies;
+    failures.push(...eventFloorFailures(report, 'express'));
     if (idle) {
         const lossRate = 1 - idle.winRate;
         if (lossRate < bands.idleMinLossRate) {

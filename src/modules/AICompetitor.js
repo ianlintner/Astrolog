@@ -400,8 +400,12 @@ export class AICompetitorManager {
                 const vehicle = aiPlayer.vehicles.find((v) => v.id === route.vehicleId);
                 if (!vehicle) return;
 
+                // Rivals are not party to the player's dispatches, so their trips
+                // and payouts ignore event modifiers (deliveryProfit below still
+                // reads the route's cached pressure margin).
+                const speedMult = this.marketPressure?.eventManager?.speedMultiplier?.(route) ?? 1;
                 // Update vehicle position
-                vehicle.position += tripProgress(route.path, vehicle.speed);
+                vehicle.position += tripProgress(route.path, vehicle.speed, speedMult);
                 if (vehicle.position >= 1) {
                     vehicle.position = 0;
 

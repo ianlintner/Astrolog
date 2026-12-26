@@ -1695,7 +1695,9 @@ button:active {
 #event-modal {
     position: fixed;
     inset: 0;
-    z-index: 60;
+    /* Above the fixed Help/Mute HUD buttons (z-index 1500) and panels; below
+       the charter result overlay (2000) and the welcome modal. */
+    z-index: 1800;
     display: none;
     align-items: center;
     justify-content: center;
@@ -1750,15 +1752,25 @@ button:active {
     display: block;
     color: #a9dcff;
 }
+.event-choice-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 10px;
+}
 .event-choice .event-cost {
-    float: right;
     color: #f3d894;
+    white-space: nowrap;
 }
 .event-choice small {
     display: block;
     color: #b8c8d8;
 }
-.event-choice:disabled small {
+.event-choice .event-effect {
+    color: #d7e8ff;
+    margin-top: 2px;
+}
+.event-choice:disabled .event-note {
     color: #ff9b9b;
 }
 .event-error {

@@ -1,7 +1,7 @@
 // RoutePlannerPanel.js - map route planner UI: pick A, pick B, preview, create.
 // State machine: idle -> origin(A) -> preview(A,B). All economics come from Planner.js.
 import { previewRoute } from './Planner.js';
-import { netDailyIncome } from './Economy.js';
+import { eventAccessors, fuelCost, netDailyIncome, tripDays } from './Economy.js';
 import { toast } from './Notify.js';
 
 const fmt = (value) =>
@@ -222,13 +222,33 @@ export class RoutePlannerPanel {
         const reason = preview.ok
             ? ''
             : `<p class="plan-reason" id="plan-reason">${escapeHtml(preview.reason ?? '')}</p>`;
-        const route = preview.path
-            ? `<p id="plan-summary">${preview.hops} hop${preview.hops === 1 ? '' : 's'} · ${preview.tripDays} days/trip · fuel ${fmt(
-                  preview.fuel
-              )}cr/trip</p>`
-            : '';
-
+        // Trip summary for the selected good, with today's dispatch modifiers
+        // (same accessors the payouts use): trip days, fuel and the modifier notes.
         const selected = options.find((o) => o.good === this.goodId) ?? options[0] ?? null;
+        let route = '';
+        if (preview.path) {
+            const shown = {
+                from: this.fromId,
+                to: this.toId,
+                good: selected?.good ?? null,
+                path: preview.path,
+            };
+            const events = eventAccessors(shown, this.ctx.eventManager);
+            const notes = [];
+            if (events.speed !== 1) notes.push(`speed ×${events.speed}`);
+            if (events.fuel !== 1) notes.push(`fuel ×${events.fuel}`);
+            if (events.margin !== 1) notes.push(`margin ×${events.margin}`);
+            const modifierNote = notes.length
+                ? ` <span class="plan-events" id="plan-events">Dispatch: ${escapeHtml(
+                      notes.join(' · ')
+                  )}</span>`
+                : '';
+            route = `<p id="plan-summary">${preview.hops} hop${preview.hops === 1 ? '' : 's'} · ${tripDays(
+                preview.path,
+                events.speed
+            )} days/trip · fuel ${fmt(fuelCost(preview.path, events.fuel))}cr/trip${modifierNote}</p>`;
+        }
+
         // Planner.deltaNetPerDay is on the netDailyIncome basis (no warehouse
         // bonus), so adding it to the HUD's Daily Income (net) is consistent.
         const currentNet = netDailyIncome(

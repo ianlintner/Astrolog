@@ -12,6 +12,7 @@ import {
     playCharter,
     simulate,
     summarize,
+    greedyEventChoice,
 } from '../../scripts/sim.mjs';
 import { netDailyIncome } from '../../src/modules/Economy.js';
 
@@ -188,8 +189,10 @@ test('checkReport fails when the median greedy run is bankrupt', () => {
     assert.match(byCredits[0], /bankrupt/);
 });
 
+const GOOD_EXPRESS_IDLE = { ...GOOD_IDLE, medianEventsResolved: 6 };
+
 function expressReport({
-    idle = GOOD_IDLE,
+    idle = GOOD_EXPRESS_IDLE,
     greedy = { ...GOOD_GREEDY, winRate: 0.1, wins: 2, earliestWinDay: 94 },
 } = {}) {
     return {
@@ -262,6 +265,98 @@ test('checkExpressReport accepts the measured express band and enforces it', () 
         ),
         []
     );
+});
+
+test('checkExpressReport enforces the dispatch floor on every express path', () => {
+    // Express requires a median of at least two resolved dispatches per policy.
+    for (const [policy, summary] of [
+        ['greedy', { ...EXPRESS_GREEDY, medianEventsResolved: 1 }],
+        ['idle', { ...GOOD_EXPRESS_IDLE, medianEventsResolved: 0 }],
+    ]) {
+        const failures = checkExpressReport(
+            expressReport({ [policy]: summary }),
+            EXPRESS_BANDS,
+            STANDARD_RATE
+        );
+        assert.equal(failures.length, 1, policy);
+        assert.match(failures[0], new RegExp(`^${policy} resolves median`));
+        assert.match(failures[0], /need >= 2/);
+    }
+    // A zero-dispatch report cannot sneak through a standalone express check...
+    const empty = expressReport({
+        greedy: { ...EXPRESS_GREEDY, medianEventsResolved: 0 },
+    });
+    assert.ok(
+        checkExpressReport(empty, EXPRESS_BANDS, STANDARD_RATE).some((f) =>
+            /greedy resolves median 0 dispatches, need >= 2/.test(f)
+        )
+    );
+    // ...nor the combined default-report check.
+    const standard = {
+        charter: { id: 'standard' },
+        policies: { idle: { seeds: 20, ...GOOD_IDLE }, greedy: { seeds: 20, ...GOOD_GREEDY } },
+    };
+    const combined = checkReport({
+        charter: { id: 'all' },
+        seeds: 20,
+        charters: [standard, empty],
+    });
+    assert.equal(combined.length, 1);
+    assert.match(combined[0], /need >= 2/);
+    // The measured express runs (median 6) satisfy the floor.
+    assert.deepEqual(checkExpressReport(expressReport(), EXPRESS_BANDS, STANDARD_RATE), []);
+});
+
+test('standard reports also require a median of at least three dispatches', () => {
+    const failures = checkReport(
+        reportWith({ ...GOOD_IDLE, medianEventsResolved: 2 }, GOOD_GREEDY)
+    );
+    assert.equal(failures.length, 1);
+    assert.match(failures[0], /idle resolves median 2 dispatches, need >= 3/);
+});
+
+test('the greedy policy buys A only when the reserve and the dispatch type allow it', () => {
+    const world = createWorld(7);
+    const events = world.eventManager;
+    const open = (id, cost = 1000) => {
+        events.pendingEvent = {
+            id,
+            choices: [
+                { key: 'A', label: 'A', cost },
+                { key: 'B', label: 'B', cost: 0 },
+            ],
+            target: { systemId: world.routeManager.routes[0].to, goodId: null },
+        };
+    };
+    // trade_boom always worth A when the fleet reserve survives the cost.
+    world.gameState.credits = 20000 + 15000;
+    open('trade_boom', 15000);
+    assert.equal(greedyEventChoice(world), 'A');
+    // One credit short of cost + reserve: B.
+    world.gameState.credits = 20000 + 15000 - 1;
+    assert.equal(greedyEventChoice(world), 'B');
+    // fuel_subsidy worth A; rival_embargo is not on the list.
+    world.gameState.credits = 100000;
+    open('fuel_subsidy');
+    assert.equal(greedyEventChoice(world), 'A');
+    open('rival_embargo');
+    assert.equal(greedyEventChoice(world), 'B');
+    // solar_storm only when a player route touches the target system.
+    world.routeManager.routes[0].active = true;
+    world.routeManager.routes[0].path = [
+        world.routeManager.routes[0].from,
+        world.routeManager.routes[0].to,
+    ];
+    open('solar_storm');
+    assert.equal(greedyEventChoice(world), 'A');
+    events.pendingEvent.target.systemId = 999999;
+    assert.equal(greedyEventChoice(world), 'B');
+    // emergency_medical only while the player has fewer than six depots.
+    open('emergency_medical');
+    world.gameState.depots = {};
+    assert.equal(greedyEventChoice(world), 'A');
+    for (let id = 0; id < 6; id++) world.gameState.depots[id] = 1;
+    assert.equal(greedyEventChoice(world), 'B');
 });
 
 test('checkReport evaluates standard and express bands on the default run', () => {

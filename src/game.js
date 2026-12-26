@@ -242,6 +242,9 @@ class Game {
         if (this.charter.hasEnded && !this.charter.continued) {
             this.uiManager.showCharterOverlay(this.charter, this.readBestResult());
         }
+        // Re-sync the day timer now that the UI manager knows whether the
+        // result overlay or a restored pending dispatch is open.
+        this.syncDayClock();
 
         // Start game loop
         this.lastTime = Date.now();
@@ -253,8 +256,12 @@ class Game {
         this.dayStartedAt = this.lastTime;
         this.frozenDayProgress = null;
 
-        // Start day cycle (every 5 seconds = 1 day)
-        this.dayCycleInterval = setInterval(() => this.advanceDay(), 5000);
+        // Start day cycle (every 5 seconds = 1 day). The timer is cleared, not
+        // just ignored, while a dispatch or the charter result overlay pauses
+        // the clock, so no queued tick can land right after a choice. The pause
+        // state was already synced above, once the UI knew what was open.
+        this.dayCycleTimer = null;
+        if (!this.dayTimerPaused) this.startDayClock();
 
         // Auto-save every 30 seconds
         this.autoSaveInterval = setInterval(() => this.saveGame(), 30000);
@@ -403,9 +410,46 @@ class Game {
         this.routePlanner.startPair(from.id, toId);
     }
 
+    // True while a modal owns the clock: the charter result overlay or a
+    // pending Galactic Dispatch. Both stop the day timer and the visual day.
+    isClockPaused() {
+        return !!(this.uiManager?.isCharterOverlayOpen() || this.uiManager?.isEventModalOpen());
+    }
+
+    startDayClock() {
+        if (this.dayCycleTimer) return;
+        this.dayCycleTimer = setInterval(() => this.advanceDay(), DAY_MS);
+    }
+
+    stopDayClock() {
+        if (!this.dayCycleTimer) return;
+        clearInterval(this.dayCycleTimer);
+        this.dayCycleTimer = null;
+    }
+
+    // Keep the interval aligned with the pause state. Pausing stops the timer
+    // outright; resuming starts a fresh full interval from now, so the next day
+    // lands a full 5 s after the choice that resumed the clock.
+    syncDayClock() {
+        const paused = this.isClockPaused();
+        if (paused === this.dayTimerPaused) {
+            if (!paused && !this.dayCycleTimer) this.startDayClock();
+            return;
+        }
+        this.dayTimerPaused = paused;
+        if (paused) {
+            this.stopDayClock();
+        } else {
+            this.startDayClock();
+            this.dayStartedAt = Date.now();
+        }
+        this.frozenDayProgress = null;
+    }
+
     advanceDay() {
-        // The result overlay pauses both the player economy and the AI rivals.
-        if (this.uiManager?.isCharterOverlayOpen() || this.uiManager?.isEventModalOpen()) return;
+        // The result overlay or an open dispatch pauses both the player
+        // economy and the AI rivals.
+        if (this.isClockPaused()) return;
 
         advanceWorldDay(this);
 
@@ -448,6 +492,8 @@ class Game {
             this.uiManager.updateAll();
             this.saveGame();
         }
+        // Opening (or closing) a dispatch stops (or restarts) the day timer.
+        this.syncDayClock();
     }
 
     // Choice A may be disabled in the modal; the manager is the authority on
@@ -461,9 +507,8 @@ class Game {
         this.marketPressure.reapply();
         this.uiManager.updateAll();
         this.saveGame();
-        // Resume the day clock exactly where it was paused.
-        this.dayStartedAt = Date.now();
-        this.frozenDayProgress = null;
+        // Resume the day clock: a fresh full interval and a full visual day.
+        this.syncDayClock();
         return result;
     }
 
@@ -473,6 +518,7 @@ class Game {
         if (isBetterResult(result, best)) this.writeBestResult(result);
         this.saveGame();
         this.uiManager.showCharterOverlay(this.charter, this.readBestResult());
+        this.syncDayClock();
         this.audio.play(this.charter.isWon ? 'win' : 'lose');
     }
 
@@ -502,6 +548,7 @@ class Game {
         if (!this.charter.isWon) return;
         this.charter.continued = true;
         this.uiManager.hideCharterOverlay();
+        this.syncDayClock();
         this.saveGame();
     }
 
@@ -521,7 +568,16 @@ class Game {
         this.routeManager.routes = [];
         this.aiCompetitorManager.aiPlayers = [];
         this.marketPressure.reset();
+        // A fresh charter carries no pending dispatch or modifiers; the modal
+        // closes and the background stops being inert.
+        this.uiManager?.renderEventModal?.();
         document.getElementById('event-modal')?.classList.remove('open');
+        document.body?.classList?.remove('event-modal-open');
+        for (const id of ['game-container', 'help-button', 'btn-mute', 'toasts']) {
+            const element = document.getElementById(id);
+            element?.removeAttribute?.('inert');
+            element?.removeAttribute?.('aria-hidden');
+        }
         this.charter = new Charter({ charterId });
 
         this.uiManager.setCharter(this.charter);
@@ -540,6 +596,7 @@ class Game {
         }
         this.uiManager.setSelectedSystem(this.initialStartingSystem);
         this.uiManager.updateAll();
+        this.syncDayClock();
         if (!keepWelcomeHidden) this.welcome.show(this.charter.charterId);
         this.saveGame();
     }
@@ -552,8 +609,7 @@ class Game {
         // Freeze motion while the charter result overlay is open. On resume,
         // shift the anchor by the paused wall-clock duration so the freighter
         // continues from the same visual point instead of jumping forward.
-        const paused =
-            !!this.uiManager?.isCharterOverlayOpen() || !!this.uiManager?.isEventModalOpen();
+        const paused = this.isClockPaused();
         if (paused) {
             if (this.frozenDayProgress === null) {
                 this.frozenDayProgress = dayProgress(now, this.dayStartedAt);

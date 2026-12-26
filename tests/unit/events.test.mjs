@@ -255,7 +255,7 @@ test('rival embargo A charges the contesting rival exactly once', () => {
         active: true,
     });
     const event = force(world, 'rival_embargo');
-    assert.equal(event.target.rivalId, rival.id);
+    assert.deepEqual(event.target.rivalIds, [rival.id]);
     const before = rival.credits;
     world.events.resolveChoice('A', world);
     assert.equal(rival.credits, before - 15000);
@@ -287,9 +287,17 @@ test('dispatch modifiers respect their goodId; only matching goods are affected'
     assert.equal(events.marginMultiplier({ to: 2, good: 'minerals' }), 1);
     // A path-scoped storm must not leak onto a different cargo either.
     events.activeModifiers[0].scope = 'path';
+    events.activeModifiers[0].systemId = 1;
     events.activeModifiers[0].path = [0, 1];
     assert.equal(events.marginMultiplier({ path: [0, 1], good: 'minerals' }), 1.4);
     assert.equal(events.marginMultiplier({ path: [0, 1], good: 'medicine' }), 1);
+    // Path-scoped modifiers follow every system the route touches, including
+    // the origin and intermediate hops, not only the destination.
+    events.activeModifiers[0].goodId = null;
+    assert.equal(events.marginMultiplier({ from: 1, to: 2, path: [1, 2] }), 1.4);
+    assert.equal(events.marginMultiplier({ from: 0, to: 2, path: [0, 1, 2] }), 1.4);
+    assert.equal(events.marginMultiplier({ from: 2, to: 0, path: [2, 1, 0] }), 1.4);
+    assert.equal(events.marginMultiplier({ from: 2, to: 0, path: [2, 0] }), 1);
 });
 
 test('route list, planner and HUD agree on Net/day under an active dispatch', () => {
@@ -297,11 +305,11 @@ test('route list, planner and HUD agree on Net/day under an active dispatch', ()
     const { events, routeManager, marketPressure, vehicleManager } = world;
     const route = routeManager.routes[0];
     const vehicle = vehicleManager.getVehicle(route.vehicleId);
-    const hud =
+    const hudIncome = () =>
         netDailyIncome(routeManager.routes, vehicleManager.vehicles, 0, events) +
         1500 * vehicleManager.vehicles.length;
     const planned = routeNetPerDay(route, vehicle, 0, events);
-    assert.equal(planned, hud, 'planner and HUD use the same net/day basis');
+    assert.equal(planned, hudIncome(), 'planner and HUD use the same net/day basis');
 
     events.addModifier({
         id: 'sync',
@@ -318,12 +326,12 @@ test('route list, planner and HUD agree on Net/day under an active dispatch', ()
         expiresDay: 100,
     });
     marketPressure.reapply();
-    const hudAfter =
-        netDailyIncome(routeManager.routes, vehicleManager.vehicles, 0, events) +
-        1500 * vehicleManager.vehicles.length;
     const plannedAfter = routeNetPerDay(route, vehicle, 0, events);
-    assert.equal(plannedAfter, hudAfter);
+    // Daily income (net) is the authoritative figure; the planner's per-route
+    // net uses the identical integer margin and multipliers, to the credit.
+    assert.equal(plannedAfter, hudIncome());
     assert.ok(plannedAfter > planned);
+    assert.equal(route.effectiveProfit, marketPressure.margin(route));
 
     // The rendered route list is the third surface; it must not square the
     // dispatch multiplier by applying it a second time to an already-adjusted
@@ -341,13 +349,16 @@ test('route list, planner and HUD agree on Net/day under an active dispatch', ()
     } finally {
         globalThis.document = originalDocument;
     }
-    assert.match(container.innerHTML, new RegExp(`Margin: ${marketPressure.margin(route)}cr/unit`));
+    const trueMargin = marketPressure.margin(route);
+    assert.equal(trueMargin, route.effectiveProfit);
+    assert.match(container.innerHTML, new RegExp(`Margin: ${trueMargin}cr/unit`));
     assert.match(container.innerHTML, new RegExp(`Net/day: ${plannedAfter} cr`));
-    assert.doesNotMatch(
+    // The list must print the un-squared margin and a net/day that agrees with
+    // the planner: margin x capacity - fuel, no second dispatch multiplier.
+    assert.doesNotMatch(container.innerHTML, new RegExp(`Margin: ${trueMargin * 1.4}cr/unit`));
+    assert.match(
         container.innerHTML,
-        new RegExp(
-            `Net/day: ${routeNetPerDay(route, vehicle, 0, events, marketPressure.margin(route) * 1.4)} cr`
-        )
+        new RegExp(`Net/trip: ${trueMargin * vehicle.capacity - 500}cr`)
     );
     const preview = previewRoute(
         {
@@ -470,8 +481,14 @@ test('same-day margin, speed and fuel sync across economy helpers', () => {
         expiresDay: 100,
     });
     marketPressure.reapply();
-    assert.equal(route.effectiveProfit, baseline);
-    assert.equal(marketPressure.margin(route), Math.floor(baseline * 1.4));
+    assert.equal(marketPressure.margin(route), baseline * 1.4);
+    // One source of truth: the cached margin, the printed margin and the payout
+    // all read the same integer (base profit x pressure x dispatch modifiers).
+    assert.equal(route.effectiveProfit, marketPressure.margin(route));
+    assert.equal(
+        route.effectiveProfit,
+        Math.floor(route.profit * marketPressure.factor(route) * 1.4)
+    );
     const withEvent = marketPressure.prospectiveMargin(route);
     const withoutEvent = marketPressure.marginWithCounts(
         route,
@@ -486,8 +503,10 @@ test('same-day margin, speed and fuel sync across economy helpers', () => {
     assert.equal(withEvent, withoutEvent);
     assert.notEqual(netDailyIncome(routeManager.routes, vehicles, 0, events), baseIncome);
     const vehicle = vehicles[0];
+    // effectiveProfit already carries the dispatch margin; it must not be
+    // multiplied a second time here.
     const expected = Math.floor(
-        (route.effectiveProfit * events.marginMultiplier(route) * vehicle.capacity -
+        (route.effectiveProfit * vehicle.capacity -
             Math.round(500 * events.fuelMultiplier(route))) *
             tripProgress(route.path, vehicle.speed, events.speedMultiplier(route)) -
             1500 * vehicles.length

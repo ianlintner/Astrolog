@@ -1,7 +1,7 @@
 // AssetPanels.js - renders the lower, collapsible asset and rival sections.
 // Extracted from UIManager without behaviour changes; ctx is the UIManager,
 // which owns the game managers these views read from.
-import { fuelCost, routeMargin, tripDays } from './Economy.js';
+import { eventAccessors, fuelCost, routeMargin, tripDays } from './Economy.js';
 import { confirmAction, toast } from './Notify.js';
 import { routeNetPerDay } from './Planner.js';
 import { getTier } from './VehicleTiers.js';
@@ -21,16 +21,17 @@ export function renderRouteList(ctx) {
         const toSystem = ctx.starSystemManager.getSystem(route.to);
         const good = ctx.gameState.getGoodByName(route.good);
         const vehicle = ctx.vehicleManager.getVehicle(route.vehicleId);
-        const tripLength = tripDays(route.path);
-        const margin =
-            ctx.marketPressure?.margin?.(route) ??
-            routeMargin(route) * (ctx.eventManager?.marginMultiplier(route) ?? 1);
+        const events = eventAccessors(route, ctx.eventManager);
+        const tripLength = tripDays(route.path, events.speed);
+        // Same true integer margin netDailyIncome uses (base profit x pressure x
+        // dispatch modifiers); effectiveProfit is that same number once refreshed.
+        const margin = ctx.marketPressure?.margin
+            ? ctx.marketPressure.margin(route)
+            : Math.floor((route?.effectiveProfit ?? route?.profit ?? 0) * events.margin);
         // One accounting basis for all three surfaces: route list, planner and
         // HUD Daily Income all derive from the same effective margin, fuel and
         // speed multipliers.
-        const net =
-            Math.floor(margin * vehicle.capacity) -
-            fuelCost(route.path, ctx.eventManager?.fuelMultiplier(route) ?? 1);
+        const net = margin * vehicle.capacity - fuelCost(route.path, events.fuel);
         const marginText =
             margin === route.profit
                 ? `${margin}cr/unit`
