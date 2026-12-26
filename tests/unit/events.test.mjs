@@ -773,8 +773,14 @@ test('rival routes are exempt from the player dispatch multipliers, including af
         () => world.aiCompetitorManager.aiPlayers.flatMap((ai) => ai.routes),
     ];
     marketPressure.refresh();
-    assert.equal(rivalRoute.effectiveProfit, Math.floor(rivalRoute.profit * marketPressure.factor(rivalRoute)));
-    assert.ok(playerRoute.effectiveProfit > Math.floor(playerRoute.profit * marketPressure.factor(playerRoute)));
+    assert.equal(
+        rivalRoute.effectiveProfit,
+        Math.floor(rivalRoute.profit * marketPressure.factor(rivalRoute))
+    );
+    assert.ok(
+        playerRoute.effectiveProfit >
+            Math.floor(playerRoute.profit * marketPressure.factor(playerRoute))
+    );
 
     // Old save: ownership is absent from the serialized routes; restore must
     // stamp it from the list the route was loaded from, never guess by id.
