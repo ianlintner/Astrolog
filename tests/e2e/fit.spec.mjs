@@ -218,34 +218,44 @@ test('AS-FIT: short-frame copy reflects the media query at 600x421', async ({ pa
     await assertLaunchVisible(page, { width: 600, height: 421 });
 });
 
-test('AS-FIT: Help in a short frame keeps the title, Close Help and no long prose', async ({
+// Help in every frame: the modal must carry real help content (not just a
+// title and a Close button), stay inside the frame and keep Close Help
+// reachable. Short frames (max-height: 700px) trim the manual prose but keep
+// the charter brief and the ESC hint; tall frames keep the full manual copy.
+const HELP_FRAMES = [
+    { width: 382, height: 280, short: true },
+    { width: 750, height: 260, short: true },
+    { width: 750, height: 342, short: true },
+    { width: 1024, height: 600, short: true },
+    { width: 1366, height: 768, short: false },
+];
+
+test('AS-FIT: Help keeps real content and a visible Close Help at every frame', async ({
     browser,
 }) => {
-    for (const viewport of [
-        { width: 382, height: 280 },
-        { width: 750, height: 342 },
-    ]) {
+    for (const frame of HELP_FRAMES) {
         // A fresh context per frame: onboarding is remembered in localStorage,
         // so a second boot on the same page would skip the welcome modal.
-        const context = await browser.newContext({ viewport });
+        const context = await browser.newContext({
+            viewport: { width: frame.width, height: frame.height },
+        });
         const page = await context.newPage();
-        await boot(page, viewport);
+        await boot(page, frame);
         await page.locator('#welcome-start').click();
         await expect(page.locator('#welcome-modal')).toBeHidden();
         await page.locator('#help-button').click();
         await expect(page.locator('#welcome-modal')).toBeVisible();
         await expect(page.locator('#welcome-start')).toHaveText(/CLOSE HELP/);
+        await expect(page.locator('#welcome-modal')).toContainText('Your charter:');
+        await expect(page.locator('#welcome-esc-hint')).toBeVisible();
         const info = await page.evaluate(() => {
             const mc = document
                 .querySelector('#welcome-modal .modal-content')
                 .getBoundingClientRect();
             const start = document.getElementById('welcome-start').getBoundingClientRect();
             const scroll = document.querySelector('.welcome-scroll');
-            const prose = [
-                ...document.querySelectorAll('#welcome-modal .welcome-scroll > p'),
-            ].filter(
-                (p) => getComputedStyle(p).display !== 'none' && !p.className.includes('tagline')
-            ).length;
+            const visible = (el) =>
+                getComputedStyle(el).display !== 'none' && el.getClientRects().length > 0;
             return {
                 mode: document.getElementById('welcome-modal').dataset.welcomeMode,
                 top: mc.top,
@@ -254,16 +264,32 @@ test('AS-FIT: Help in a short frame keeps the title, Close Help and no long pros
                 startBottom: start.bottom,
                 scrollH: scroll.scrollHeight,
                 clientH: scroll.clientHeight,
-                prose,
+                manualProse: [...document.querySelectorAll('#welcome-modal .welcome-verbose')]
+                    .filter((p) => p.className.includes('welcome-verbose'))
+                    .filter(visible).length,
+                escHint: visible(document.getElementById('welcome-esc-hint')),
                 vh: window.innerHeight,
             };
         });
-        expect(info.mode).toBe('help');
-        expect(info.top, JSON.stringify(info)).toBeGreaterThanOrEqual(-0.5);
-        expect(info.bottom, JSON.stringify(info)).toBeLessThanOrEqual(info.vh + 0.5);
-        expect(info.startTop, JSON.stringify(info)).toBeGreaterThanOrEqual(-0.5);
-        expect(info.startBottom, JSON.stringify(info)).toBeLessThanOrEqual(info.vh + 0.5);
-        expect(info.prose, 'short-frame Help should trim the long manual prose').toBe(0);
+        const label = `${frame.width}x${frame.height}: ${JSON.stringify(info)}`;
+        expect(info.mode, label).toBe('help');
+        expect(info.top, label).toBeGreaterThanOrEqual(-0.5);
+        expect(info.bottom, label).toBeLessThanOrEqual(info.vh + 0.5);
+        expect(info.startTop, label).toBeGreaterThanOrEqual(-0.5);
+        expect(info.startBottom, label).toBeLessThanOrEqual(info.vh + 0.5);
+        expect(info.escHint, `ESC hint hidden at ${label}`).toBe(true);
+        expect(info.scrollH, `Help body collapsed at ${label}`).toBeGreaterThan(20);
+        if (frame.short) {
+            expect(
+                info.manualProse,
+                `short-frame Help should trim the manual prose: ${label}`
+            ).toBe(0);
+        } else {
+            expect(
+                info.manualProse,
+                `tall-frame Help should keep the manual: ${label}`
+            ).toBeGreaterThan(1);
+        }
         await context.close();
     }
 });
@@ -534,42 +560,55 @@ const HUD_CONTROLS = ['#help-button', '#btn-mute'];
 const measureHudControls = (page) =>
     page.evaluate(() => {
         const out = [];
+        // Read the size the label is actually painted at: #btn-mute sets
+        // font-size: 0 on the element and paints `[SND]` from ::before at
+        // --font-xs, so the ::before computed style is the real label size.
+        const labelFontSize = (el) => {
+            const own = parseFloat(getComputedStyle(el).fontSize);
+            if (own > 0) return own;
+            return parseFloat(getComputedStyle(el, '::before').fontSize);
+        };
         for (const el of document.querySelectorAll('#help-button, #btn-mute')) {
             const style = getComputedStyle(el);
             if (style.display === 'none' || style.visibility === 'hidden') continue;
             const r = el.getBoundingClientRect();
-            const px = parseFloat(style.fontSize);
-            // #btn-mute hides its OS-emoji text (font-size: 0) and paints its
-            // own [SND] label through ::before at --font-xs; measure that.
-            const labelPx = px === 0 ? 12 : px;
-            if (r.height < 44 || r.width < 44 || labelPx < 12) {
+            const px = labelFontSize(el);
+            if (r.height < 44 || r.width < 44 || !(px >= 12)) {
                 out.push(
-                    `${el.tagName.toLowerCase()}#${el.id}: ${Math.round(r.width)}x${Math.round(r.height)}/${labelPx}px`
+                    `${el.tagName.toLowerCase()}#${el.id}: ${Math.round(r.width)}x${Math.round(r.height)}/${px}px`
                 );
             }
         }
         return out;
     });
 
-// Open the confirm dialog through the panel's own New Game button (not a
-// click on a possibly off-screen control) and measure its two buttons. The
-// dialog runs a 180ms scale-in animation (transform: scale(0.97) -> 1), so
-// wait for the computed transform to settle before reading geometry — a
-// mid-animation rect reads ~3% small and would pass/fail on the wrong number.
+// Open the confirm dialog through the panel's own New Game button and measure
+// its two buttons. The dialog runs a 180ms scale-in animation
+// (transform: scale(0.97) -> 1), so wait for the computed transform to settle
+// before reading geometry — a mid-animation rect reads ~3% small and would
+// pass/fail on the wrong number. On a phone-width frame the collapsed drawer
+// sits over #btn-reset-game, so the test expands the drawer first and this
+// helper reads the panel's own state rather than relying on click geometry.
 const measureConfirmControls = (page) =>
     page.evaluate(async () => {
         const settleAnimations = async (root) => {
             const anims = root.getAnimations?.({ subtree: true }) ?? [];
             await Promise.allSettled(anims.map((a) => a.finished));
         };
-        document.getElementById('btn-reset-game').click();
+        const reset = document.getElementById('btn-reset-game');
+        if (!reset) throw new Error('btn-reset-game missing');
+        reset.click();
         for (let i = 0; i < 100; i += 1) {
             if (document.getElementById('confirm-ok')) break;
             await new Promise((r) => setTimeout(r, 10));
         }
-        await settleAnimations(document.getElementById('confirm-modal'));
+        const modal = document.getElementById('confirm-modal');
+        if (!modal || getComputedStyle(modal).display === 'none') {
+            throw new Error('confirm dialog did not open');
+        }
+        await settleAnimations(modal);
         const out = [];
-        for (const el of document.querySelectorAll('#confirm-modal button')) {
+        for (const el of modal.querySelectorAll('button')) {
             const r = el.getBoundingClientRect();
             if (r.width === 0 && r.height === 0) continue;
             const px = parseFloat(getComputedStyle(el).fontSize);
@@ -579,7 +618,7 @@ const measureConfirmControls = (page) =>
                 );
             }
         }
-        const count = document.querySelectorAll('#confirm-modal button').length;
+        const count = modal.querySelectorAll('button').length;
         document.getElementById('confirm-cancel').click();
         await new Promise((r) => setTimeout(r, 60));
         return { count, out };

@@ -229,11 +229,20 @@ export class WelcomeModal {
         }
     }
 
+    // data-welcome-mode is the single DOM-side mirror of isHelpMode (CSS keys
+    // off it, the JS state stays authoritative): every path that opens or
+    // closes the modal goes through here, so the attribute can never disagree
+    // with isHelpMode or linger after the modal is hidden.
+    syncWelcomeMode() {
+        if (!this.modal) return;
+        if (this.isVisible) this.modal.dataset.welcomeMode = this.isHelpMode ? 'help' : 'charter';
+        else delete this.modal.dataset.welcomeMode;
+    }
+
     // First run / New charter: the choice is offered. `showHelp` keeps the
     // current charter and turns the picker off for the duration of the modal.
     show(charterId = 'standard') {
         this.isHelpMode = false;
-        this.modal?.setAttribute('data-welcome-mode', 'charter');
         if (this.options) this.options.hidden = false;
         const hint = this.modal?.querySelector('#charter-goal-hint');
         if (hint) hint.hidden = false;
@@ -241,16 +250,13 @@ export class WelcomeModal {
         if (escHint) escHint.hidden = true;
         if (this.startButton) this.startButton.textContent = 'LAUNCH CHARTER →';
         if (this.modal) this.modal.style.display = 'flex';
+        this.syncWelcomeMode();
         this.selectCharter(charterId);
         this.startGamepadPolling();
     }
 
     showHelp(charterId = 'standard') {
         this.isHelpMode = true;
-        // The Help copy is the long game manual text; a short frame trims it
-        // to its headings instead of pretending a phone can scroll 3 screens
-        // of prose.
-        this.modal?.setAttribute('data-welcome-mode', 'help');
         if (this.options) this.options.hidden = true;
         const hint = this.modal?.querySelector('#charter-goal-hint');
         if (hint) hint.hidden = true;
@@ -259,6 +265,7 @@ export class WelcomeModal {
         // Closing Help must never feel like restarting the run.
         if (this.startButton) this.startButton.textContent = 'CLOSE HELP ×';
         if (this.modal) this.modal.style.display = 'flex';
+        this.syncWelcomeMode();
         this.selectCharter(charterId);
         this.startGamepadPolling();
     }
@@ -266,6 +273,7 @@ export class WelcomeModal {
     hide() {
         this.stopGamepadPolling();
         if (this.modal) this.modal.style.display = 'none';
+        this.syncWelcomeMode();
     }
 
     get isVisible() {

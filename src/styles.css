@@ -1605,12 +1605,21 @@ button:active {
 }
 
 /* AS-FIT Help in short frames: Help reuses the welcome modal but its body is
-   the long manual copy. A short frame keeps the title and the pinned Close
-   Help footer and trims the prose below it to its headings, so the modal
-   does not turn into a three-screen scroll. */
+   the long manual copy, and the modal keeps its title + pinned Close Help
+   footer. A short frame shows only the essential help lines — the charter
+   brief, the "how to start" paragraph and the ESC hint — and drops the
+   tagline, the charter-picker hint and the price list, so Help still says
+   something instead of becoming a three-screen scroll. */
 @media (max-height: 700px) {
-    #welcome-modal[data-welcome-mode='help'] .welcome-scroll > p:not(.title-tagline) {
+    #welcome-modal[data-welcome-mode='help'] .welcome-scroll > .title-tagline,
+    #welcome-modal[data-welcome-mode='help'] .welcome-scroll > #charter-goal-hint {
         display: none;
+    }
+
+    /* The Esc hint is the one line a player opening Help at a short frame
+       needs first; keep it visible even though it is hidden by attribute. */
+    #welcome-modal[data-welcome-mode='help'] .welcome-scroll > #welcome-esc-hint {
+        display: block;
     }
 }
 

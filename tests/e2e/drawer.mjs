@@ -6,7 +6,9 @@ import { expect } from '@playwright/test';
  * The wait is bound to a `transitionend` listener installed before the click, so
  * measuring geometry afterwards never reads a mid-transition height, and it
  * leaves no state on the page's global object. The listener and its timeout are
- * always torn down, whether or not a transition actually ran.
+ * always torn down, whether or not a transition actually ran. A transition that
+ * starts but never finishes throws — a mid-transition read is a test failure,
+ * not a silently accepted height.
  */
 export async function expandDrawerAndSettle(page) {
     const result = await page.evaluate(async () => {
@@ -44,19 +46,16 @@ export async function expandDrawerAndSettle(page) {
             after = el.getBoundingClientRect().height;
         }
         // No height change or reduced motion: no transition event will fire.
-        // Tear the listener down and swallow the pending rejection either way.
+        // Tear the listener down and swallow the pending rejection.
         if (Math.abs(after - before) < 0.5 || duration === 0) {
             teardown();
             settled.catch(() => {});
             return { height: after, settled: false };
         }
-        try {
-            const height = await settled;
-            return { height, settled: true };
-        } catch (error) {
-            settled.catch(() => {});
-            return { height: after, settled: false, error: error.message };
-        }
+        // A transition did start: it must finish, or the read is a mid-animation
+        // height. Let the rejection surface as a test failure.
+        const height = await settled;
+        return { height, settled: true };
     });
     await expect(page.locator('#drawer-toggle')).toHaveAttribute('aria-expanded', 'true');
     expect(result.height, 'drawer did not reach the expanded height').toBeGreaterThan(56);
