@@ -1,5 +1,7 @@
 // Onboarding.js - DOM-free first-run checklist state machine.
 // Importable by node --test: no document, window or localStorage access here.
+import { BALANCE } from './balance.js';
+
 export const ONBOARDING_STEPS = Object.freeze(['depot', 'route', 'delivery', 'freighter']);
 
 export const STEP_LABELS = Object.freeze({
@@ -8,6 +10,30 @@ export const STEP_LABELS = Object.freeze({
     delivery: 'Make your first delivery',
     freighter: 'Buy a freighter',
 });
+
+const CHEAPEST_FREIGHTER = Math.min(
+    ...Object.values(BALANCE.vehicleTiers).map((tier) => tier.cost)
+);
+const fmtCr = (value) =>
+    Math.floor(value)
+        .toString()
+        .replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0');
+
+// One plain instruction for the first unfinished step: the checklist names the
+// goal, this says which control reaches it. Kept to one line of the 1280x720
+// panel, whose planner button must stay above the fold. Empty when all is done.
+export function nextStepHint(state, credits = 0) {
+    const next = ONBOARDING_STEPS.find((key) => state?.steps?.[key] !== true);
+    if (next === 'depot') return 'Next: Buy Depot at a star that needs one.';
+    if (next === 'route') return 'Next: select your depot, then press Plan.';
+    if (next === 'delivery') return 'Next: wait. Your freighter is on its way.';
+    if (next === 'freighter') {
+        return credits >= CHEAPEST_FREIGHTER
+            ? 'Next: pick a freighter, then press Buy.'
+            : `Next: save ${fmtCr(CHEAPEST_FREIGHTER)} cr for a new freighter.`;
+    }
+    return '';
+}
 
 const asCount = (value, fallback = null) => (Number.isFinite(value) ? value : fallback);
 

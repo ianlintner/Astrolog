@@ -1,6 +1,6 @@
 // OnboardingPanel.js - the collapsible first-run checklist on the charter HUD.
 // All state lives in Onboarding.js; this module only renders it into the DOM.
-import { ONBOARDING_STEPS, STEP_LABELS } from './Onboarding.js';
+import { ONBOARDING_STEPS, STEP_LABELS, nextStepHint } from './Onboarding.js';
 
 export class OnboardingPanel {
     constructor({ onDismiss } = {}) {
@@ -15,11 +15,13 @@ export class OnboardingPanel {
                     (key) => `<li data-step="${key}" class="pending">[ ] ${STEP_LABELS[key]}</li>`
                 ).join('')}
             </ol>
+            <p id="onboarding-hint" aria-live="polite" style="margin: 0; color: var(--color-white)"></p>
             <button type="button" id="onboarding-dismiss">Dismiss checklist</button>
         </details>`;
 
         this.details = this.root.querySelector('details');
         this.summary = this.root.querySelector('#onboarding-checklist-summary');
+        this.hint = this.root.querySelector('#onboarding-hint');
         this.stepElements = Object.fromEntries(
             ONBOARDING_STEPS.map((key) => [key, this.root.querySelector(`[data-step="${key}"]`)])
         );
@@ -42,6 +44,9 @@ export class OnboardingPanel {
             element.className = complete ? 'done' : 'pending';
             element.textContent = `${complete ? '[x]' : '[ ]'} ${STEP_LABELS[key]}`;
         }
+        // Runs every day tick: only touch the live region when the advice changes.
+        const hint = nextStepHint(state, charter.credits);
+        if (this.hint.textContent !== hint) this.hint.textContent = hint;
         // The charter progress line is intentionally absent here: #charter-hud
         // already renders it directly above this checklist.
     }

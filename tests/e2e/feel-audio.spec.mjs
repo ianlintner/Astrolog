@@ -59,10 +59,16 @@ test('audio: lazy unlock, persisted mute, silent purchase, and layout at both si
         await page.locator('#welcome-start').click();
         await expect(page.locator('#welcome-modal')).toBeHidden();
     }
-    await page.evaluate(() => {
-        const game = window.__astrolog;
-        game.uiManager.setSelectedSystem(game.initialStartingSystem);
-    });
+    // A star that already has a depot refuses a second one, so each purchase
+    // below needs its own unowned star.
+    const selectUnownedSystem = () =>
+        page.evaluate(() => {
+            const { starSystemManager, gameState, uiManager } = window.__astrolog;
+            uiManager.setSelectedSystem(
+                starSystemManager.starSystems.find((s) => gameState.getDepotCount(s.id) === 0)
+            );
+        });
+    await selectUnownedSystem();
 
     // A purchase while muted must be silent and leave economics unchanged.
     const before = await page.evaluate(() => window.__astrolog.gameState.credits);
@@ -77,6 +83,7 @@ test('audio: lazy unlock, persisted mute, silent purchase, and layout at both si
     // must never emit console/page errors in a restricted headless browser.
     await mute.click();
     await expect(mute).toHaveAttribute('aria-pressed', 'false');
+    await selectUnownedSystem();
     await page.locator('#btn-buy-depot').click();
     await expect(
         page.locator('.toast-success').filter({ hasText: 'Depot purchased' }).last()
