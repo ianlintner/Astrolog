@@ -819,6 +819,30 @@ button:active {
     margin-top: var(--space-1);
 }
 
+/* The one-line next-step hint shares the dismiss row: adding its own line
+   pushes the planner below the fold on long-name systems at 1280x720. */
+.onboarding-footer {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    min-width: 0;
+}
+
+#onboarding-hint {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--color-white);
+}
+
+#onboarding-dismiss {
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+
 #toasts {
     position: fixed;
     top: var(--space-2);
@@ -1091,6 +1115,15 @@ button:active {
 #onboarding-dismiss {
     padding: 0 var(--space-1);
     margin: 2px 0 0;
+    line-height: 14px;
+}
+
+.onboarding-footer {
+    margin-top: 2px;
+}
+
+#onboarding-hint {
+    font-size: var(--font-xs);
     line-height: 14px;
 }
 

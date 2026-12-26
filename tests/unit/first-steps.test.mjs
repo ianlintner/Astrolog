@@ -11,11 +11,36 @@ const stateWith = (...done) => ({
 
 describe('next-step hint', () => {
     test('names the control for the first unfinished step', () => {
+        const delivering = {
+            ...stateWith('depot', 'route'),
+            playerRouteIds: [7],
+        };
         assert.match(nextStepHint(stateWith()), /Buy Depot at a star that needs one/);
         assert.match(nextStepHint(stateWith('depot')), /select your depot, then press Plan/);
         assert.match(nextStepHint(stateWith('route')), /Buy Depot/);
-        assert.match(nextStepHint(stateWith('depot', 'route')), /wait.*on its way/);
+        assert.match(nextStepHint(delivering), /wait.*on its way/);
         assert.equal(nextStepHint(stateWith(...ONBOARDING_STEPS)), '');
+    });
+
+    test('never says to wait without an active player route to deliver', () => {
+        const delivering = stateWith('depot', 'route');
+        assert.match(nextStepHint(delivering), /create a route.*press Plan/);
+        const closed = {
+            ...delivering,
+            playerRouteIds: [7],
+        };
+        assert.match(
+            nextStepHint(closed, 0, {
+                routeManager: { routes: [{ id: 7, active: false }] },
+            }),
+            /create a new route/
+        );
+        assert.match(
+            nextStepHint({ ...closed, playerRouteIds: [7] }, 0, {
+                routeManager: { routes: [{ id: 7, active: true }] },
+            }),
+            /wait.*on its way/
+        );
     });
 
     test('the freighter step quotes the real cheapest price until it is affordable', () => {
@@ -26,7 +51,13 @@ describe('next-step hint', () => {
                 .replace(/\u00a0/g, '')
                 .includes(`${cheapest} cr`)
         );
-        assert.match(nextStepHint(state, cheapest), /pick a freighter/);
+        assert.match(nextStepHint(state, cheapest), /select Scout.*only one affordable/);
+        const nextCheapest = Math.min(
+            ...Object.values(BALANCE.vehicleTiers)
+                .map((t) => t.cost)
+                .filter((cost) => cost > cheapest)
+        );
+        assert.match(nextStepHint(state, nextCheapest), /pick a freighter/);
     });
 });
 
@@ -48,7 +79,7 @@ describe('second depot at the same star', () => {
     });
 
     test('the system panel says one depot is enough', () => {
-        assert.match(selectedSystemHtml(ctx(1), ctx(1).selectedSystem), /1 · one is enough/);
-        assert.doesNotMatch(selectedSystemHtml(ctx(0), ctx(0).selectedSystem), /one is enough/);
+        assert.match(selectedSystemHtml(ctx(1), ctx(1).selectedSystem), /1 · enough/);
+        assert.doesNotMatch(selectedSystemHtml(ctx(0), ctx(0).selectedSystem), /· enough/);
     });
 });

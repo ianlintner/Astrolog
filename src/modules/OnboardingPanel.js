@@ -15,8 +15,10 @@ export class OnboardingPanel {
                     (key) => `<li data-step="${key}" class="pending">[ ] ${STEP_LABELS[key]}</li>`
                 ).join('')}
             </ol>
-            <p id="onboarding-hint" aria-live="polite" style="margin: 0; color: var(--color-white)"></p>
-            <button type="button" id="onboarding-dismiss">Dismiss checklist</button>
+            <div class="onboarding-footer">
+                <p id="onboarding-hint" aria-live="polite"></p>
+                <button type="button" id="onboarding-dismiss">Dismiss</button>
+            </div>
         </details>`;
 
         this.details = this.root.querySelector('details');
@@ -45,7 +47,7 @@ export class OnboardingPanel {
             element.textContent = `${complete ? '[x]' : '[ ]'} ${STEP_LABELS[key]}`;
         }
         // Runs every day tick: only touch the live region when the advice changes.
-        const hint = nextStepHint(state, charter.credits);
+        const hint = nextStepHint(state, charter.credits, charter.ctx ?? null);
         if (this.hint.textContent !== hint) this.hint.textContent = hint;
         // The charter progress line is intentionally absent here: #charter-hud
         // already renders it directly above this checklist.

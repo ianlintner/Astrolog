@@ -1,14 +1,19 @@
 import { expect, test } from '@playwright/test';
 
-const URL = '/astrolog/?seed=42&test=1';
+// The new checklist hint and depot copy pushed the planner to 750px on seed 1
+// and 730-735px on several others. One seed cannot catch that regression.
+const ABOVE_FOLD_SEEDS = [1, 5, 7, 8, 9, 10, 42];
 
-async function startGame(page) {
-    await page.goto(URL);
+async function startGame(page, seed = 42) {
+    await page.goto(`/astrolog/?seed=${seed}&test=1`);
     await page.waitForFunction(
         () => window.__astrolog?.starSystemManager?.starSystems?.length === 100
     );
-    await page.locator('#welcome-modal .start-button').click();
-    await expect(page.locator('#welcome-modal')).toBeHidden();
+    const welcome = page.locator('#welcome-modal .start-button');
+    if (await welcome.isVisible()) {
+        await welcome.click();
+        await expect(page.locator('#welcome-modal')).toBeHidden();
+    }
 }
 
 test('layout: actionable panel block fits above the fold at 1280x720', async ({ page }) => {
@@ -18,32 +23,42 @@ test('layout: actionable panel block fits above the fold at 1280x720', async ({ 
     });
     page.on('pageerror', (error) => errors.push(error.message));
 
-    await startGame(page);
-    // A first-run player starts with the starting system selected.
-    await page.evaluate(() => {
-        const game = window.__astrolog;
-        game.uiManager.setSelectedSystem(
-            game.initialStartingSystem ?? game.starSystemManager.starSystems[0]
-        );
-    });
-    await expect(page.locator('#selected-system')).toContainText('Population:');
-    await expect(page.locator('#charter-hud')).toBeVisible();
-    await expect(page.locator('#btn-plan-from')).toBeVisible();
+    for (const seed of ABOVE_FOLD_SEEDS) {
+        await startGame(page, seed);
+        // A first-run player starts with the starting system selected.
+        await page.evaluate(() => {
+            const game = window.__astrolog;
+            game.uiManager.setSelectedSystem(
+                game.initialStartingSystem ?? game.starSystemManager.starSystems[0]
+            );
+        });
+        await expect(page.locator('#selected-system')).toContainText('Population:');
+        await expect(page.locator('#charter-hud')).toBeVisible();
+        await expect(page.locator('#btn-plan-from')).toBeVisible();
 
-    const bounds = await page.evaluate(() => {
-        const bottom = (id) => document.getElementById(id).getBoundingClientRect().bottom;
-        return {
-            hud: bottom('charter-hud'),
-            checklist: bottom('onboarding-checklist'),
-            selected: bottom('selected-system'),
-            trades: bottom('best-trades'),
-            plan: bottom('btn-plan-from'),
-            scrollWidth: document.documentElement.scrollWidth,
-        };
-    });
-    expect(bounds.hud, `#charter-hud bottom ${bounds.hud}px`).toBeLessThanOrEqual(720);
-    expect(bounds.plan, `#btn-plan-from bottom ${bounds.plan}px`).toBeLessThanOrEqual(720);
-    expect(bounds.scrollWidth, `scrollWidth ${bounds.scrollWidth}px`).toBeLessThanOrEqual(1280);
+        const bounds = await page.evaluate(() => {
+            const bottom = (id) => document.getElementById(id).getBoundingClientRect().bottom;
+            return {
+                hud: bottom('charter-hud'),
+                checklist: bottom('onboarding-checklist'),
+                selected: bottom('selected-system'),
+                trades: bottom('best-trades'),
+                plan: bottom('btn-plan-from'),
+                scrollWidth: document.documentElement.scrollWidth,
+            };
+        });
+        expect(bounds.hud, `seed ${seed}: #charter-hud bottom ${bounds.hud}px`).toBeLessThanOrEqual(
+            720
+        );
+        expect(
+            bounds.plan,
+            `seed ${seed}: #btn-plan-from bottom ${bounds.plan}px`
+        ).toBeLessThanOrEqual(720);
+        expect(
+            bounds.scrollWidth,
+            `seed ${seed}: scrollWidth ${bounds.scrollWidth}px`
+        ).toBeLessThanOrEqual(1280);
+    }
     expect(errors, `page/console errors: ${errors.join('; ')}`).toEqual([]);
 });
 

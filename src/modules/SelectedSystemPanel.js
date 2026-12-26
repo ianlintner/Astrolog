@@ -11,7 +11,7 @@ export function selectedSystemHtml(ctx, sys) {
     const stats = [
         ['Name', sys.name],
         ['Population', `${sys.population}M`],
-        ['Depots', depotCount > 0 ? `${depotCount} · one is enough` : depotCount],
+        ['Depots', depotCount > 0 ? `${depotCount} · enough` : depotCount],
         ['Warehouses', warehouseCount],
         ['Port Slots', `${slotsUsed} / ${slotCount} in use`],
     ]

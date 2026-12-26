@@ -11,7 +11,7 @@ import {
     renderRouteList,
     renderVehicleList,
 } from './AssetPanels.js';
-import { renderSelectedSystem } from './SelectedSystemPanel.js';
+import { renderSelectedSystem, depotPurchaseBlock } from './SelectedSystemPanel.js';
 import { bestTradesFrom } from './Planner.js';
 import { bestComparisonRoute, tierTradeoffs } from './TierBuyPanel.js';
 import { getTier } from './VehicleTiers.js';
@@ -87,6 +87,14 @@ export class UIManager {
             days: this.charter.days,
             credits: this.gameState.credits,
             day: this.gameState.day,
+            ctx: {
+                plannerCtx: this.planner?.ctx ?? null,
+                selectedSystem: this.selectedSystem,
+                gameState: this.gameState,
+                starSystemManager: this.starSystemManager,
+                vehicleManager: this.vehicleManager,
+                routeManager: this.routeManager,
+            },
         });
     }
 
@@ -331,6 +339,14 @@ export class UIManager {
     buyDepot(button) {
         if (!this.selectedSystem) {
             toast('Please select a star system first', 'error');
+            this.sfx('error');
+            return;
+        }
+        // Rendering disables the button, but programmatic calls (and stale
+        // handlers) must not spend credits on a depot that changes nothing.
+        const reason = depotPurchaseBlock(this);
+        if (reason !== null) {
+            toast(reason, 'error');
             this.sfx('error');
             return;
         }

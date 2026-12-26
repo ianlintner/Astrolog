@@ -41,11 +41,14 @@ test('first steps on a phone: the drawer says how, and a second depot is refused
     // The starting star already has a depot.
     const start = await money(page);
     expect(start.here).toBe(1);
-    await expect(page.locator('#selected-system')).toContainText('one is enough');
+    await expect(page.locator('#selected-system')).toContainText('1 · enough');
     await expect(buy).toBeDisabled();
     await expect(page.locator('#depot-note')).toContainText('You already have a depot at');
     await buy.click({ force: true });
     expect(await money(page)).toEqual(start);
+    await page.evaluate(() => window.__astrolog.uiManager.buyDepot(null));
+    expect(await money(page)).toEqual(start);
+    expect(await page.evaluate(() => window.__astrolog.onboarding.state.steps.depot)).toBe(false);
     await expect(page.locator('#onboarding-checklist [data-step="depot"]')).toHaveClass(/pending/);
 
     // The star the hint points at takes the depot, and the advice moves on.
