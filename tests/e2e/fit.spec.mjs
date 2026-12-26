@@ -218,6 +218,56 @@ test('AS-FIT: short-frame copy reflects the media query at 600x421', async ({ pa
     await assertLaunchVisible(page, { width: 600, height: 421 });
 });
 
+test('AS-FIT: Help in a short frame keeps the title, Close Help and no long prose', async ({
+    browser,
+}) => {
+    for (const viewport of [
+        { width: 382, height: 280 },
+        { width: 750, height: 342 },
+    ]) {
+        // A fresh context per frame: onboarding is remembered in localStorage,
+        // so a second boot on the same page would skip the welcome modal.
+        const context = await browser.newContext({ viewport });
+        const page = await context.newPage();
+        await boot(page, viewport);
+        await page.locator('#welcome-start').click();
+        await expect(page.locator('#welcome-modal')).toBeHidden();
+        await page.locator('#help-button').click();
+        await expect(page.locator('#welcome-modal')).toBeVisible();
+        await expect(page.locator('#welcome-start')).toHaveText(/CLOSE HELP/);
+        const info = await page.evaluate(() => {
+            const mc = document
+                .querySelector('#welcome-modal .modal-content')
+                .getBoundingClientRect();
+            const start = document.getElementById('welcome-start').getBoundingClientRect();
+            const scroll = document.querySelector('.welcome-scroll');
+            const prose = [
+                ...document.querySelectorAll('#welcome-modal .welcome-scroll > p'),
+            ].filter(
+                (p) => getComputedStyle(p).display !== 'none' && !p.className.includes('tagline')
+            ).length;
+            return {
+                mode: document.getElementById('welcome-modal').dataset.welcomeMode,
+                top: mc.top,
+                bottom: mc.bottom,
+                startTop: start.top,
+                startBottom: start.bottom,
+                scrollH: scroll.scrollHeight,
+                clientH: scroll.clientHeight,
+                prose,
+                vh: window.innerHeight,
+            };
+        });
+        expect(info.mode).toBe('help');
+        expect(info.top, JSON.stringify(info)).toBeGreaterThanOrEqual(-0.5);
+        expect(info.bottom, JSON.stringify(info)).toBeLessThanOrEqual(info.vh + 0.5);
+        expect(info.startTop, JSON.stringify(info)).toBeGreaterThanOrEqual(-0.5);
+        expect(info.startBottom, JSON.stringify(info)).toBeLessThanOrEqual(info.vh + 0.5);
+        expect(info.prose, 'short-frame Help should trim the long manual prose').toBe(0);
+        await context.close();
+    }
+});
+
 test('AS-FIT: Enter with body focus launches the selected charter', async ({ page }) => {
     await boot(page, SIZES[4]);
     await page.locator('[data-charter="express"]').click();
@@ -476,6 +526,65 @@ const PANEL_CONTROLS = [
     '#section-routes > summary',
 ];
 
+// Controls that live outside #ui-panel: the fixed HUD buttons and the
+// confirm dialog (built by Notify.js at click time). The 44px floor applies
+// to them at every width, not just inside the phone media query.
+const HUD_CONTROLS = ['#help-button', '#btn-mute'];
+
+const measureHudControls = (page) =>
+    page.evaluate(() => {
+        const out = [];
+        for (const el of document.querySelectorAll('#help-button, #btn-mute')) {
+            const style = getComputedStyle(el);
+            if (style.display === 'none' || style.visibility === 'hidden') continue;
+            const r = el.getBoundingClientRect();
+            const px = parseFloat(style.fontSize);
+            // #btn-mute hides its OS-emoji text (font-size: 0) and paints its
+            // own [SND] label through ::before at --font-xs; measure that.
+            const labelPx = px === 0 ? 12 : px;
+            if (r.height < 44 || r.width < 44 || labelPx < 12) {
+                out.push(
+                    `${el.tagName.toLowerCase()}#${el.id}: ${Math.round(r.width)}x${Math.round(r.height)}/${labelPx}px`
+                );
+            }
+        }
+        return out;
+    });
+
+// Open the confirm dialog through the panel's own New Game button (not a
+// click on a possibly off-screen control) and measure its two buttons. The
+// dialog runs a 180ms scale-in animation (transform: scale(0.97) -> 1), so
+// wait for the computed transform to settle before reading geometry — a
+// mid-animation rect reads ~3% small and would pass/fail on the wrong number.
+const measureConfirmControls = (page) =>
+    page.evaluate(async () => {
+        const settleAnimations = async (root) => {
+            const anims = root.getAnimations?.({ subtree: true }) ?? [];
+            await Promise.allSettled(anims.map((a) => a.finished));
+        };
+        document.getElementById('btn-reset-game').click();
+        for (let i = 0; i < 100; i += 1) {
+            if (document.getElementById('confirm-ok')) break;
+            await new Promise((r) => setTimeout(r, 10));
+        }
+        await settleAnimations(document.getElementById('confirm-modal'));
+        const out = [];
+        for (const el of document.querySelectorAll('#confirm-modal button')) {
+            const r = el.getBoundingClientRect();
+            if (r.width === 0 && r.height === 0) continue;
+            const px = parseFloat(getComputedStyle(el).fontSize);
+            if (r.height < 44 || r.width < 44 || px < 12) {
+                out.push(
+                    `${el.id || el.className}: ${Math.round(r.width)}x${Math.round(r.height)}/${px}px`
+                );
+            }
+        }
+        const count = document.querySelectorAll('#confirm-modal button').length;
+        document.getElementById('confirm-cancel').click();
+        await new Promise((r) => setTimeout(r, 60));
+        return { count, out };
+    });
+
 // Every interactive control in the panel, not a hand-picked sample: if a new
 // control is added without the touch floor the test catches it.
 const measurePanelControls = (page) =>
@@ -503,8 +612,9 @@ const measurePanelControls = (page) =>
     });
 
 // Touch frames: emulated phones and short landscape windows. The 1366x768
-// desktop frame uses a mouse pointer and keeps its original compact panel.
-for (const viewport of SIZES.filter((v) => v.height <= 700 || v.width <= 600)) {
+// desktop frame uses a mouse pointer and keeps its original compact panel —
+// but the fixed HUD buttons and the confirm dialog are checked at every size.
+for (const viewport of SIZES) {
     test(`AS-FIT: panel controls are 44px at ${viewport.width}x${viewport.height}`, async ({
         page,
     }) => {
@@ -513,19 +623,39 @@ for (const viewport of SIZES.filter((v) => v.height <= 700 || v.width <= 600)) {
         if (viewport.width <= 600) {
             await expandDrawerAndSettle(page);
         }
-        const { count, bad } = await measurePanelControls(page);
-        expect(count, 'no panel controls were measured').toBeGreaterThan(5);
-        const named = await page.evaluate(
+        const hud = await measureHudControls(page);
+        expect(
+            hud,
+            `small HUD controls at ${viewport.width}x${viewport.height}: ${hud.join('; ')}`
+        ).toEqual([]);
+        const namedHud = await page.evaluate(
             (sels) => sels.filter((sel) => !document.querySelector(sel)),
-            PANEL_CONTROLS
+            HUD_CONTROLS
         );
+        expect(namedHud, 'expected HUD controls missing').toEqual([]);
+        const confirm = await measureConfirmControls(page);
+        expect(confirm.count, 'confirm dialog did not open').toBeGreaterThanOrEqual(2);
         expect(
-            named,
-            `expected panel controls missing at ${viewport.width}x${viewport.height}`
+            confirm.out,
+            `small confirm controls at ${viewport.width}x${viewport.height}: ${confirm.out.join('; ')}`
         ).toEqual([]);
-        expect(
-            bad,
-            `small panel controls at ${viewport.width}x${viewport.height}: ${bad.join('; ')}`
-        ).toEqual([]);
+        // The 1366x768 desktop frame keeps its original compact panel; the
+        // short and phone frames must meet the panel floor as well.
+        if (viewport.height <= 700 || viewport.width <= 600) {
+            const { count, bad } = await measurePanelControls(page);
+            expect(count, 'no panel controls were measured').toBeGreaterThan(5);
+            const named = await page.evaluate(
+                (sels) => sels.filter((sel) => !document.querySelector(sel)),
+                PANEL_CONTROLS
+            );
+            expect(
+                named,
+                `expected panel controls missing at ${viewport.width}x${viewport.height}`
+            ).toEqual([]);
+            expect(
+                bad,
+                `small panel controls at ${viewport.width}x${viewport.height}: ${bad.join('; ')}`
+            ).toEqual([]);
+        }
     });
 }

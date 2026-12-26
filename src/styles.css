@@ -883,6 +883,14 @@ button:active {
     margin-top: var(--space-4);
 }
 
+/* The confirm dialog is built by Notify.js at click time, so it never lives
+   inside #ui-panel: give its buttons the same 44px touch floor directly. */
+.confirm-actions button {
+    min-width: 44px;
+    min-height: 44px;
+    padding: var(--space-2) var(--space-3);
+}
+
 /* AS-POLISH:4 - semantic HUD values and bankruptcy warning. */
 .stat-value.value-positive {
     color: var(--color-green);
@@ -954,10 +962,18 @@ button:active {
     color: var(--color-white);
 }
 
+/* AS-FIT: the two fixed HUD buttons sit outside #ui-panel, so the panel's
+   touch floor never reaches them. The 44px minimum applies at every width:
+   short landscape windows and phones both need finger-sized targets. */
 #help-button {
     position: fixed;
     top: var(--space-2);
     right: 370px;
+    min-width: 44px;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     background: #003300;
     color: var(--color-green);
     border: 1px solid var(--color-green);
@@ -972,8 +988,8 @@ button:active {
     position: fixed;
     top: var(--space-2);
     right: 442px;
-    min-width: 36px;
-    min-height: 28px;
+    min-width: 44px;
+    min-height: 44px;
     background: #003300;
     color: var(--color-green);
     border: 1px solid var(--color-green);
@@ -1374,20 +1390,15 @@ button:active {
         transform: rotate(180deg);
     }
 
-    #help-button {
+    #help-button,
+    #btn-mute {
         top: var(--space-2);
         right: var(--space-2);
-        min-width: 44px;
-        min-height: 44px;
         padding: var(--space-2);
     }
 
     #btn-mute {
-        top: var(--space-2);
         right: 82px;
-        min-width: 44px;
-        min-height: 44px;
-        padding: var(--space-2);
         font-size: var(--font-lg);
     }
 
@@ -1589,6 +1600,16 @@ button:active {
    by its green border, so the redundant SELECTED/SELECT line can go. */
 @media (max-height: 320px) {
     #welcome-modal .charter-select {
+        display: none;
+    }
+}
+
+/* AS-FIT Help in short frames: Help reuses the welcome modal but its body is
+   the long manual copy. A short frame keeps the title and the pinned Close
+   Help footer and trims the prose below it to its headings, so the modal
+   does not turn into a three-screen scroll. */
+@media (max-height: 700px) {
+    #welcome-modal[data-welcome-mode='help'] .welcome-scroll > p:not(.title-tagline) {
         display: none;
     }
 }

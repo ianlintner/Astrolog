@@ -51,34 +51,7 @@ export class WelcomeModal {
         // Mid-game Help can be dismissed with Escape, just like the planner
         // and notification panels. A first-run charter choice is deliberately
         // not dismissible: launching is the only way out of the title screen.
-        document.addEventListener('keydown', (event) => {
-            if (!this.isVisible) return;
-            if (event.key === 'Escape' && this.isHelpMode) {
-                event.preventDefault();
-                this.hide();
-                return;
-            }
-            // AS-FIT: Enter launches the *selected* charter from the first-run
-            // window no matter which control has focus — a charter card that
-            // merely owns focus must neither launch itself nor change the
-            // selection. preventDefault suppresses the card's native Enter
-            // click; keyboard users pick a different charter with Space (the
-            // card's native button activation) and then launch with Enter.
-            // Modified Enter (Ctrl/Cmd/Alt/Shift) and auto-repeat are never
-            // launch shortcuts, and Help is closed with Escape or its button.
-            if (
-                event.key !== 'Enter' ||
-                event.repeat ||
-                this.isHelpMode ||
-                event.ctrlKey ||
-                event.metaKey ||
-                event.altKey ||
-                event.shiftKey
-            )
-                return;
-            event.preventDefault();
-            this.activateStart();
-        });
+        document.addEventListener('keydown', (event) => this.onKeyDown(event));
         // AS-FIT: gamepad A (button 0) launches during the first-run window.
         // Polling starts with show()/showHelp() and stops on hide(), so no rAF
         // loop survives the modal. Each controller keeps its own press edge:
@@ -92,24 +65,7 @@ export class WelcomeModal {
         this.pollGamepad = () => {
             this.gamepadFrame = null;
             if (!this.isVisible) return;
-            const pressedIds = new Set();
-            for (const pad of this.readGamepads()) {
-                const id = this.gamepadIndex(pad);
-                pressedIds.add(id);
-                const pressed = Boolean(pad?.buttons?.[0]?.pressed);
-                const wasPressed = this.gamepadPressed.get(id);
-                this.gamepadPressed.set(id, pressed);
-                if (wasPressed === undefined) continue;
-                if (pressed && !wasPressed) {
-                    this.activateStart();
-                    break;
-                }
-            }
-            // Forget controllers that are gone. If they come back still holding
-            // A, they are treated as new and must release before launching.
-            for (const id of [...this.gamepadPressed.keys()]) {
-                if (!pressedIds.has(id)) this.gamepadPressed.delete(id);
-            }
+            this.pollGamepadOnce();
             if (this.isVisible) this.gamepadFrame = requestAnimationFrame(this.pollGamepad);
         };
         for (const option of this.modal?.querySelectorAll('[data-charter]') ?? []) {
@@ -135,6 +91,34 @@ export class WelcomeModal {
         this.onStart(chosen);
     }
 
+    // Keyboard: Escape closes Help; Enter launches the *selected* charter from
+    // the first-run window no matter which control has focus. A focused charter
+    // card must neither launch itself nor change the selection; preventDefault
+    // suppresses its native Enter click, so keyboard users switch cards with
+    // Space and launch with Enter. Modified Enter (Ctrl/Cmd/Alt/Shift) and
+    // auto-repeat are never launch shortcuts; Help closes with Escape or its
+    // button, never with Enter.
+    onKeyDown(event) {
+        if (!this.isVisible) return;
+        if (event.key === 'Escape' && this.isHelpMode) {
+            event.preventDefault();
+            this.hide();
+            return;
+        }
+        if (
+            event.key !== 'Enter' ||
+            event.repeat ||
+            this.isHelpMode ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.altKey ||
+            event.shiftKey
+        )
+            return;
+        event.preventDefault();
+        this.activateStart();
+    }
+
     readGamepads() {
         try {
             const pads = navigator.getGamepads?.() ?? [];
@@ -156,6 +140,41 @@ export class WelcomeModal {
             this.gamepadIds.set(pad, id);
         }
         return id;
+    }
+
+    // One pure step of the gamepad state machine: given the current
+    // controller list, record each controller's A state and report whether a
+    // fresh press edge landed. `this.gamepadPressed` is the per-controller map
+    // of the previous poll; controllers missing from the list are dropped, so
+    // a controller that returns still holding A is treated as new and must
+    // release before it can launch.
+    advanceGamepad(pads = this.readGamepads()) {
+        const pressedIds = new Set();
+        let launched = false;
+        for (const pad of pads) {
+            const id = this.gamepadIndex(pad);
+            pressedIds.add(id);
+            const pressed = Boolean(pad?.buttons?.[0]?.pressed);
+            const wasPressed = this.gamepadPressed.get(id);
+            this.gamepadPressed.set(id, pressed);
+            if (wasPressed === undefined) continue;
+            if (pressed && !wasPressed) launched = true;
+        }
+        for (const id of [...this.gamepadPressed.keys()]) {
+            if (!pressedIds.has(id)) this.gamepadPressed.delete(id);
+        }
+        return launched;
+    }
+
+    // Run one poll tick against the live controller list and act on a fresh
+    // press. Kept separate from the rAF loop so the edge logic can be driven
+    // synchronously by tests, and so a launch closes the modal (and stops
+    // polling) exactly once.
+    pollGamepadOnce() {
+        if (!this.isVisible) return false;
+        const launched = this.advanceGamepad();
+        if (launched) this.activateStart();
+        return launched;
     }
 
     // Restart on every opening: a held A from the previous session must be
@@ -214,6 +233,7 @@ export class WelcomeModal {
     // current charter and turns the picker off for the duration of the modal.
     show(charterId = 'standard') {
         this.isHelpMode = false;
+        this.modal?.setAttribute('data-welcome-mode', 'charter');
         if (this.options) this.options.hidden = false;
         const hint = this.modal?.querySelector('#charter-goal-hint');
         if (hint) hint.hidden = false;
@@ -227,6 +247,10 @@ export class WelcomeModal {
 
     showHelp(charterId = 'standard') {
         this.isHelpMode = true;
+        // The Help copy is the long game manual text; a short frame trims it
+        // to its headings instead of pretending a phone can scroll 3 screens
+        // of prose.
+        this.modal?.setAttribute('data-welcome-mode', 'help');
         if (this.options) this.options.hidden = true;
         const hint = this.modal?.querySelector('#charter-goal-hint');
         if (hint) hint.hidden = true;
