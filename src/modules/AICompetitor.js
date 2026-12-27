@@ -282,9 +282,12 @@ export class AICompetitorManager {
             }
         }
 
-        // Once routes are running, grow the fleet from surplus cash.
+        // Once routes are running, grow the fleet from surplus cash. Rivals
+        // never sit on an unworked depot: the next freighter is mandatory
+        // while the fleet is behind the depot count, then aggression decides.
         const growth = this.pickStrategyTier(aiPlayer, candidateRoute);
-        if (growth && this.random.next() < aiPlayer.aggression) {
+        const fleetBehind = aiPlayer.vehicles.length < this.getDepotSystemIds(aiPlayer).length;
+        if (growth && (fleetBehind || this.random.next() < aiPlayer.aggression)) {
             this.buyVehicle(aiPlayer, growth.id);
         }
 

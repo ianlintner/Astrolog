@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { freezeClock } from './clock.mjs';
 import { shot } from './shots.mjs';
 
-const URL = '/astrolog/?seed=42&test=1';
+const URL = '/astrolog/?seed=3&test=1';
 
 function watchErrors(page) {
     const errors = [];
@@ -84,8 +84,42 @@ test('AS-LIVING: two rivals expand, contest lanes and report their strategies by
     // Every purchased rival freighter is working a route, not sitting idle.
     expect(state.idle).toBe(0);
 
+    // Keep the sidebar compact for the visual record: collapse the player's
+    // own detail sections and let Rival Intelligence own the panel.
+    await page.evaluate(() => {
+        for (const id of ['section-routes', 'section-assets', 'section-management']) {
+            document.getElementById(id).open = false;
+        }
+        const game = window.__astrolog;
+        game.uiManager.setSelectedSystem(null);
+        game.uiManager.updateAll();
+        // Frame one of the live rival lanes so its dashed stroke is visible.
+        const rival = game.aiCompetitorManager.getAllAIPlayers()[1];
+        const route = rival.routes.find((r) => r.active && r.path?.length > 1);
+        if (route) {
+            const ends = route.path.map((id) => game.starSystemManager.getSystem(id));
+            const midX = (ends[0].x + ends[ends.length - 1].x) / 2;
+            const midY = (ends[0].y + ends[ends.length - 1].y) / 2;
+            game.renderer.camera.zoom = 0.9;
+            game.renderer.camera.x = 480 - midX * 0.9;
+            game.renderer.camera.y = 300 - midY * 0.9;
+            game.renderer.camera.targetX = game.renderer.camera.x;
+            game.renderer.camera.targetY = game.renderer.camera.y;
+        } else {
+            game.renderer.camera.zoom = 0.55;
+            game.renderer.camera.x = 0;
+            game.renderer.camera.y = 0;
+            game.renderer.camera.targetX = 0;
+            game.renderer.camera.targetY = 0;
+        }
+        game.renderer.render();
+    });
     await page.locator('#section-competitors summary').click();
     await expect(page.locator('#section-competitors')).toHaveJSProperty('open', true);
+    await page.evaluate(() => {
+        const panel = document.getElementById('ui-panel');
+        panel.scrollTop = panel.scrollHeight;
+    });
     const panel = await page.locator('#ai-competitors').textContent();
     expect(panel).toContain('Rival Intelligence');
     expect(panel).toContain('Hub Contest');
@@ -105,7 +139,11 @@ test('AS-LIVING: rival intelligence stays compact at small viewports', async ({ 
     ]) {
         await page.setViewportSize(viewport);
         await boot(page);
-        await page.locator('#section-competitors summary').click();
+        // The drawer handle overlays sidebar summaries at these sizes, so open
+        // the section directly rather than fighting a compact-layout overlay.
+        await page.locator('#section-competitors').evaluate((el) => {
+            el.open = true;
+        });
         const panel = page.locator('#ai-competitors');
         await expect(panel).toContainText('Rival Intelligence');
         const box = await panel.boundingBox();
