@@ -34,9 +34,22 @@ class Game {
         // AudioContext is constructed on the first user gesture, never at load.
         this.audio = createAudio({ storage: defaultStorage() });
         this.ambientMusic = createAmbientMusic(this.audio);
-        const unlock = () => this.audio.unlock();
-        document.addEventListener('pointerdown', unlock, { once: true });
-        document.addEventListener('keydown', unlock, { once: true });
+        // Touch-only players get their user activation on pointerup/click, not
+        // on pointerdown (a touch pointerdown does not grant activation and,
+        // in some builds, leaves the context suspended), so every gesture type
+        // gets a chance to unlock. unlock() is idempotent, and the handler
+        // removes itself once the context is actually running.
+        const unlock = () => {
+            this.audio.unlock();
+            if (this.audio.isContextRunning?.()) {
+                for (const type of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) {
+                    document.removeEventListener(type, unlock, true);
+                }
+            }
+        };
+        for (const type of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) {
+            document.addEventListener(type, unlock, { capture: true });
+        }
         this.setupMuteButton();
         this.setupMusicButton();
 
@@ -153,17 +166,12 @@ class Game {
             this.marketPressure,
             this.audio
         );
-        this.uiManager.setEventManager(this.eventManager, (key) => this.resolveEvent(key));
         // AS-LIVING:4 - every dispatch open (newly triggered or restored from
-        // a save) plays the same alert chime. Detect the modal's open edge
-        // rather than the trigger call so both paths are covered.
-        const renderEventModal = this.uiManager.renderEventModal.bind(this.uiManager);
-        this.uiManager.renderEventModal = (...args) => {
-            const wasOpen = this.uiManager.isEventModalOpen();
-            const result = renderEventModal(...args);
-            if (!wasOpen && this.uiManager.isEventModalOpen()) this.audio.play('dispatch');
-            return result;
-        };
+        // a save) plays the same alert chime. UIManager reports the modal's
+        // open edge once, from renderEventModal: a restored dispatch renders
+        // during setEventManager, before any caller could observe it.
+        this.uiManager.setDispatchOpenListener(() => this.audio.play('dispatch'));
+        this.uiManager.setEventManager(this.eventManager, (key) => this.resolveEvent(key));
         this.syncMusicMood();
 
         // Pass save/reset functions to UI manager
@@ -290,6 +298,9 @@ class Game {
 
     // The mute toggle is visible from page load and persists separately from
     // the save file. The button's own click also unlocks audio when muted off.
+    // Both HUD toggles re-render from the controller's state change, so the
+    // `[SND]`/`[OFF]` glyph (drawn by CSS ::before) and the music glyph stay
+    // in step whoever flipped the mute (a click, a restore, or a test hook).
     setupMuteButton() {
         const button = document.getElementById('btn-mute');
         if (!button) return;
@@ -300,10 +311,10 @@ class Game {
             button.title = muted ? 'Unmute sound' : 'Mute sound';
         };
         render();
+        this.audio.onStateChange?.(render);
         button.addEventListener('click', () => {
             this.audio.unlock();
             this.audio.setMuted(!this.audio.isMuted());
-            render();
         });
     }
 
@@ -319,6 +330,7 @@ class Game {
         };
         render();
         button.addEventListener('click', () => {
+            this.audio.unlock();
             this.ambientMusic.toggleMute();
             render();
         });
@@ -536,9 +548,11 @@ class Game {
 
         // Rival expansion and lane contests are observational: the headless
         // sim never drains alerts, the browser surfaces them as info toasts.
-        const alertMessages = this.aiCompetitorManager.drainAlerts();
-        for (const alert of alertMessages) toast(alert, 'info');
-        if (alertMessages.length) this.audio.play('rival');
+        // Only a lane contest gets the tension cue; an ordinary hub opening
+        // does not, and several contests in one day still produce one cue.
+        const alertEntries = this.aiCompetitorManager.drainAlertEntries();
+        for (const entry of alertEntries) toast(entry.message, 'info');
+        if (alertEntries.some((entry) => entry.kind === 'contest')) this.audio.play('rival');
         this.syncMusicMood();
         // AS-POLISH:4 - negative cash flow gets a low procedural double pulse
         // once per day while the charter is still running. Audio.play already
@@ -579,6 +593,12 @@ class Game {
             this.uiManager.updateAll();
             this.saveGame();
         }
+        // Derived AFTER the charter transition and any dispatch mutation: a
+        // deadline loss or bankruptcy flips the charter out of `running`, and
+        // the paused result screen must hear calm, not the urgent day that
+        // triggered it. syncMusicMood is idempotent, so the earlier call above
+        // (needed before the modal opens) is harmless.
+        this.syncMusicMood();
         // Opening (or closing) a dispatch stops (or restarts) the day timer.
         this.syncDayClock();
     }
@@ -610,6 +630,7 @@ class Game {
         if (isBetterResult(result, best)) this.writeBestResult(result);
         this.saveGame();
         this.uiManager.showCharterOverlay(this.charter, this.readBestResult());
+        this.syncMusicMood();
         this.syncDayClock();
         this.audio.play(this.charter.isWon ? 'win' : 'lose');
     }
@@ -640,6 +661,9 @@ class Game {
         if (!this.charter.isWon) return;
         this.charter.continued = true;
         this.uiManager.hideCharterOverlay();
+        // A continued (won) charter runs in sandbox mode: it is no longer
+        // `running`, so the urgent deadline mood must relax back to calm.
+        this.syncMusicMood();
         this.syncDayClock();
         this.saveGame();
     }
@@ -660,6 +684,7 @@ class Game {
         this.routeManager.routes = [];
         this.aiCompetitorManager.aiPlayers = [];
         this.aiCompetitorManager.alerts = [];
+        this.aiCompetitorManager.alertKinds = [];
         this.marketPressure.reset();
         // A fresh charter carries no pending dispatch or modifiers; the modal
         // closes and the background stops being inert.

@@ -128,6 +128,18 @@ export function createAudio({ storage } = {}) {
         }
     }
 
+    // Suspending the shared master gain, not just skipping new tones: a note
+    // that is already scheduled keeps sounding through its gain envelope, so
+    // [SND] must pull the master down for live audio to stop immediately.
+    function applyMasterGain() {
+        if (!master) return;
+        try {
+            master.gain.value = muted ? 0 : MASTER_GAIN;
+        } catch {
+            // A closed context has nothing left to silence.
+        }
+    }
+
     function tone(recipe, delay = 0) {
         const start = ctx.currentTime + delay;
         const oscillator = ctx.createOscillator();
@@ -157,6 +169,19 @@ export function createAudio({ storage } = {}) {
             subscribers.add(fn);
             return () => subscribers.delete(fn);
         },
+        // True while the shared context is producing sound. AmbientMusic uses
+        // this instead of reading `ctx.state` directly: a context can be
+        // created inside a gesture that has not resumed it yet, and it must
+        // never start timers or voices while it is not actually running.
+        isRunning() {
+            return unlocked && !!ctx && !muted && ctx.state === 'running';
+        },
+        // The context exists and is un-paused, whether or not [SND] silences
+        // it. Used to retire the one-shot unlock listeners once a gesture
+        // actually granted activation (a muted first gesture still counts).
+        isContextRunning() {
+            return unlocked && !!ctx && ctx.state === 'running';
+        },
         unlock() {
             try {
                 if (!unlocked) {
@@ -164,11 +189,12 @@ export function createAudio({ storage } = {}) {
                     if (!Ctor) return;
                     ctx = new Ctor();
                     master = ctx.createGain();
-                    master.gain.value = MASTER_GAIN;
+                    master.gain.value = muted ? 0 : MASTER_GAIN;
                     master.connect(ctx.destination);
                     unlocked = true;
                 }
                 if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+                applyMasterGain();
                 notify();
             } catch {
                 ctx = null;
@@ -192,6 +218,7 @@ export function createAudio({ storage } = {}) {
             if (next !== muted) {
                 muted = next;
                 writeMuted(store, muted);
+                applyMasterGain();
                 notify();
             }
         },

@@ -24,6 +24,13 @@ import {
 const BACKDROP_COLOR = '#05070d';
 const NEBULA_OPACITY = 0.7;
 
+// Instruction hints (AS-LIVING:4). The wide sentence only fits when the HUD
+// control row leaves room; the short forms are the contract on touch frames
+// (`Pan · Pinch · Tap`) and narrow desktop frames (`Pan · Zoom · Click`).
+const WIDE_HINT = 'Drag to pan | Scroll to zoom | Click systems to select';
+const SHORT_HINT = 'Pan · Zoom · Click';
+const TOUCH_HINT = 'Pan · Pinch · Tap';
+
 export class Renderer {
     constructor(
         canvas,
@@ -1129,37 +1136,54 @@ export class Renderer {
 
     // Shared with the E2E layout test so it asserts the actually drawn rect
     // rather than recomputing a hard-coded string.
+    //
+    // The box must never run under the fixed HUD controls: `#map-controls` is
+    // `position: fixed`, so its measured left edge (converted into canvas
+    // space) is what actually bounds the hint, not a guessed width. The long
+    // phrase is only used when it fits with CLEARANCE px of air before the
+    // row; otherwise the short phrase is used, and when even that cannot fit
+    // the hint is dropped rather than drawn clipped or overflowing.
     instructionHintBox(ctx = this.ctx) {
         ctx.font = '12px "Courier New", monospace';
-        // Short labels on touch and narrow desktop frames; the long phrase
-        // only fits when there is room to the right of the HUD controls.
-        const hint = this.touchMode
-            ? 'Pan · Pinch · Tap'
-            : this.logicalWidth < 620
-              ? 'Pan · Zoom · Click'
-              : 'Drag to pan | Scroll to zoom | Click systems to select';
-        let controlsWidth = 0;
+        const short = this.touchMode ? TOUCH_HINT : this.logicalWidth < 620 ? SHORT_HINT : null;
+        const wide = WIDE_HINT;
+
+        let controlsLeft = null;
         if (typeof document !== 'undefined') {
-            const controls = document.getElementById('map-controls');
-            if (controls) controlsWidth = controls.getBoundingClientRect().width || 0;
+            const rect = document.getElementById('map-controls')?.getBoundingClientRect?.();
+            const canvasRect = this.canvas?.getBoundingClientRect?.();
+            if (rect && canvasRect && rect.width > 0) controlsLeft = rect.left - canvasRect.left;
         }
-        const reserved = Math.max(195, controlsWidth + 18);
-        const maxWidth = Math.max(120, this.logicalWidth - reserved);
-        const width = Math.min(ctx.measureText(hint).width + 16, maxWidth);
-        return { left: 6, top: 6, right: 6 + width, bottom: 30, text: hint };
+        // No DOM (or a zero-width row): approximate the CSS slot instead.
+        if (controlsLeft === null) controlsLeft = this.touchMode ? this.logicalWidth - 140 : 240;
+
+        const clearance = 50;
+        const rightEdge = Math.max(10, controlsLeft - clearance);
+        // Text starts at x=10 and the plate has 6px left + 10px right margin.
+        const plateWidth = (label) => ctx.measureText(label).width + 16;
+        const candidates = short ? [short] : [wide, SHORT_HINT];
+        let text = '';
+        let width = 0;
+        for (const candidate of candidates) {
+            const needed = plateWidth(candidate);
+            if (needed <= rightEdge - 6) {
+                text = candidate;
+                width = needed;
+                break;
+            }
+        }
+        return { left: 6, top: 6, right: 6 + width, bottom: 30, text };
     }
 
     renderInstructions(ctx) {
-        // Keep both full phrases in source; on a phone the short pill is used
-        // so the hint never runs under the mute/help buttons at 390 px.
         const box = this.instructionHintBox(ctx);
+        if (!box.text) return;
         ctx.fillStyle = 'rgba(3,8,12,0.62)';
         ctx.fillRect(box.left, box.top, box.right - box.left, box.bottom - box.top);
         ctx.fillStyle = '#9fe6b0';
         ctx.textAlign = 'left';
         ctx.fillText(box.text, 10, 22);
     }
-
     // Nearest star within a screen-space-equivalent radius (CSS px / zoom).
     findSystemAtPosition(worldX, worldY, hitRadius) {
         const radius = hitRadius ?? 14 / Math.max(0.3, this.camera.zoom);

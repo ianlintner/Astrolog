@@ -68,6 +68,14 @@ export class UIManager {
         this.renderEventModal();
     }
 
+    // One listener for the modal's open edge: a freshly triggered dispatch and
+    // one restored from a save both open through renderEventModal, so this is
+    // the only hook that catches both (the restored case renders during
+    // setEventManager, before any caller could observe it).
+    setDispatchOpenListener(fn) {
+        this.onDispatchOpen = typeof fn === 'function' ? fn : null;
+    }
+
     isEventModalOpen() {
         const modal = document.getElementById('event-modal');
         return !!modal && modal.classList.contains('open');
@@ -184,6 +192,9 @@ export class UIManager {
         if (!wasOpen) {
             const first = container.querySelector('[data-event-choice]:not([disabled])');
             first?.focus?.({ preventScroll: true });
+            // A dispatch is now on screen: a new one or a restored one both
+            // land here, exactly once per open edge.
+            this.onDispatchOpen?.();
         }
         this.eventWasOpen = true;
     }

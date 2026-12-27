@@ -86,6 +86,9 @@ export class AICompetitorManager {
 
         this.aiPlayers = [];
         this.alerts = [];
+        // Parallel to `alerts`: 'contest' | 'expansion', used only to pick the
+        // right cue in the browser. Cleared with the queue.
+        this.alertKinds = [];
     }
 
     createAIPlayer(name, difficulty = 'medium', strategy) {
@@ -236,7 +239,9 @@ export class AICompetitorManager {
         if (depotIds.length >= 2) {
             this.queueAlert(
                 aiPlayer,
-                `${aiPlayer.name} opened a ${aiStrategyLabel(aiPlayer.strategy)} hub at ${this.systemName(next)} (${depotIds.length + 1} depots).`
+                `${aiPlayer.name} opened a ${aiStrategyLabel(aiPlayer.strategy)} hub at ${this.systemName(next)} (${depotIds.length + 1} depots).`,
+                this.gameState?.day ?? 0,
+                'expansion'
             );
         }
     }
@@ -354,7 +359,14 @@ export class AICompetitorManager {
                 continue;
             }
             const lane = `${this.systemName(route.from)} → ${this.systemName(route.to)}`;
-            if (this.queueAlert(aiPlayer, `${aiPlayer.name} is now contesting your ${lane} lane.`))
+            if (
+                this.queueAlert(
+                    aiPlayer,
+                    `${aiPlayer.name} is now contesting your ${lane} lane.`,
+                    this.gameState?.day ?? 0,
+                    'contest'
+                )
+            )
                 route.contest = 'announced';
         }
     }
@@ -365,7 +377,9 @@ export class AICompetitorManager {
 
     // Alerts are observational: the sim never drains them, while the browser
     // game drains them into info toasts on each day advance.
-    queueAlert(aiPlayer, message, day = this.gameState?.day ?? 0) {
+    // `kind` separates the rival's moves: 'contest' is a lane contest (the
+    // tension cue), 'expansion' is an ordinary hub opening (no cue).
+    queueAlert(aiPlayer, message, day = this.gameState?.day ?? 0, kind = 'expansion') {
         const interval = BALANCE.aiAlertIntervalDays;
         const last = normalizeAlertDay(aiPlayer.lastAlertDay, day);
         // A null sentinel means "never alerted": the first notice is always
@@ -373,14 +387,31 @@ export class AICompetitorManager {
         // least `interval` days, so two notices on the same day are impossible.
         if (last !== null && day - last < interval) return false;
         aiPlayer.lastAlertDay = day;
+        // The queue stays a plain string list so every existing caller keeps
+        // its contract; kinds are kept in a parallel queue for the browser.
         this.alerts.push(message);
+        this.alertKinds.push(kind);
         return true;
     }
 
     drainAlerts() {
         const pending = this.alerts;
         this.alerts = [];
+        this.alertKinds = [];
         return pending;
+    }
+
+    // Same entries as drainAlerts(), with the kind kept so the caller can tell
+    // a lane contest from an ordinary expansion notice.
+    drainAlertEntries() {
+        const kinds = this.alertKinds;
+        this.alertKinds = [];
+        const pending = this.alerts;
+        this.alerts = [];
+        return pending.map((message, index) => ({
+            message,
+            kind: kinds[index] ?? 'expansion',
+        }));
     }
 
     // The player's active routes are visible on the map. Rivals use their
