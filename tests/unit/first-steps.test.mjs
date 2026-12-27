@@ -46,6 +46,37 @@ describe('next-step hint', () => {
         );
     });
 
+    test('an express charter never points at the courier its shop does not offer', () => {
+        const state = stateWith('depot', 'route', 'delivery');
+        const ctx = (charterId, fleetSize, selectedTierId) => ({
+            vehicleManager: { getCount: () => fleetSize },
+            charterId,
+            selectedTierId,
+        });
+        // 50 000 cr: the standard charter's starter courier price. Express
+        // does not offer it, so the hint must name the Scout instead.
+        const expressHint = nextStepHint(
+            state,
+            BALANCE.vehicleTiers.starter.cost,
+            ctx('express', 2, 'hauler')
+        );
+        assert.doesNotMatch(expressHint, /Courier/);
+        assert.match(expressHint, /save 230\D000 cr for a freighter/);
+        // At the Scout's price Express names the Scout, not the courier.
+        const scoutHint = nextStepHint(
+            state,
+            BALANCE.vehicleTiers.scout.cost,
+            ctx('express', 2, 'hauler')
+        );
+        assert.doesNotMatch(scoutHint, /Courier/);
+        assert.match(scoutHint, /pick Scout, then Buy/);
+        // The standard charter still offers the courier at the same bank.
+        assert.match(
+            nextStepHint(state, BALANCE.vehicleTiers.starter.cost, ctx('standard', 2, 'hauler')),
+            /pick Starter Courier, then Buy/
+        );
+    });
+
     test('the freighter step quotes the real cheapest price until it is affordable', () => {
         const state = stateWith('depot', 'route', 'delivery');
         // With no ctx the hint describes the permanent tiers; the one-time

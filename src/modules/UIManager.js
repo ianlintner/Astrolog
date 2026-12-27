@@ -271,9 +271,22 @@ export class UIManager {
     // Buy the depots a best-trades row still needs (one per missing end) and
     // leave the row ready to plan. Same toast/sfx/onboarding path as the Buy
     // Depot button; nothing is bought that the balance cannot cover.
-    buyDepotsForTrade(systemIds) {
+    buyDepotsForTrade(systemIds, toId) {
+        // Older callers pass the destination star only; keep that contract so
+        // the row's depot step always bought at least the star it names.
+        if (!Array.isArray(systemIds) && Number.isFinite(systemIds)) {
+            toId = systemIds;
+            systemIds = null;
+        }
+        const ids = Array.isArray(systemIds)
+            ? systemIds
+            : Number.isFinite(toId)
+              ? [toId]
+              : this.selectedSystem
+                ? [this.selectedSystem.id]
+                : [];
         const bought = [];
-        for (const id of systemIds ?? []) {
+        for (const id of ids) {
             const system = this.starSystemManager.getSystem(id);
             if (!system || this.gameState.getDepotCount(id) > 0) continue;
             if (!this.gameState.spend(BALANCE.depotCost)) {

@@ -507,6 +507,9 @@ class Game {
         }
 
         this.uiManager.updateStats();
+        // A day tick moves credits past tier prices: refresh the shop's
+        // affordability classes here or they go stale until the next click.
+        this.uiManager.refreshTierPanel();
         this.uiManager.updateRouteList();
         this.uiManager.updateSelectedSystemUI();
         this.updateDrawerSummary();

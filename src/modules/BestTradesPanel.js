@@ -78,7 +78,16 @@ export function bestTradeRow(trade) {
         ...(trade.depotsNeeded === undefined
             ? {}
             : { depotsNeeded: trade.depotsNeeded, depotOutlay }),
-        ...(trade.setup ? { setup: trade.setup } : {}),
+        ...(trade.setup
+            ? {
+                  setup: {
+                      ...trade.setup,
+                      // Older callers omit the flag; a setup naming a tier
+                      // means the row counts on a freighter purchase.
+                      needsFreighter: trade.setup.needsFreighter ?? Boolean(trade.setup.tierLabel),
+                  },
+              }
+            : {}),
     };
 }
 
@@ -118,13 +127,21 @@ export function bestTradesHtml(rows) {
             // Plan button opens the preview, and a second button buys the depot
             // the lane needs so the player never leaves the row to set it up.
             const ready = row.ok || Boolean(row.setup);
+            // One button shape for both setup cases; only the tooltip differs:
+            // with a freighter already idle the depot is the whole step, and
+            // without one the shop tier is named alongside it.
+            const setupTitle = row.setup?.needsFreighter
+                ? `Buy the depot this trade needs, ${fmt(
+                      row.setup.depotOutlay
+                  )} cr, then pick ${escapeHtml(
+                      row.setup.tierLabel
+                  )} in the shop (${fmt(row.setup.tierCost)} cr) and Buy.`
+                : `Buy the depot this trade needs, ${fmt(
+                      row.setup?.depotOutlay
+                  )} cr. Your idle freighter is ready to fly it.`;
             const nextStep =
                 !row.ok && row.setup
-                    ? ` <button type="button" class="best-trade-setup" data-buy-depot-for="${row.toId}" title="Buy the depot this trade needs, ${fmt(
-                          row.setup.depotOutlay
-                      )} cr, then pick ${escapeHtml(
-                          row.setup.tierLabel
-                      )} in the shop (${fmt(row.setup.tierCost)} cr) and Buy.">Buy depot <span class="best-trade-depot-cost">${fmt(
+                    ? ` <button type="button" class="best-trade-setup" data-buy-depot-for="${row.toId}" title="${setupTitle}">Buy depot <span class="best-trade-depot-cost">${fmt(
                           row.setup.depotOutlay
                       )} cr</span></button>`
                     : '';
@@ -163,7 +180,7 @@ export class BestTradesPanel {
             if (depotButton && !depotButton.disabled) {
                 const toId = parseInt(depotButton.dataset.buyDepotFor, 10);
                 const trade = this.rows().find((row) => row.to === toId);
-                this.buyDepot(depotIdsFor(trade), toId);
+                this.buyDepot(depotIdsFor(this.ctx, trade), toId);
                 return;
             }
             const button = event.target.closest('[data-plan-to]');

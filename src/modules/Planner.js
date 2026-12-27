@@ -289,11 +289,25 @@ function pathsFrom(starSystemManager, sourceId) {
 // Next step a trade row can offer, given the player's bank and the setup
 // (depots) the trade still needs. The shop's default selection is never the
 // cheapest tier, so the row names the tier the player must pick before buying.
-function setupFor(trade, credits, cheapestTier) {
+//
+// `hasIdleFreighter` is the planner's resolved idle flag: when a ship is already
+// idle the lane only costs its depots, so the next step must not demand a
+// freighter purchase the player does not need. Without a ship the row needs
+// both the depots and the cheapest tier the shop sells right now.
+function setupFor(trade, credits, cheapestTier, hasIdleFreighter) {
     if (!(trade.depotsNeeded > 0)) return null;
     const depotOutlay = trade.depotsNeeded * BALANCE.depotCost;
+    if (hasIdleFreighter) {
+        if (credits < depotOutlay) return null;
+        return { depotOutlay, tierCost: 0, tierLabel: null, needsFreighter: false };
+    }
     if (!cheapestTier || credits < depotOutlay + cheapestTier.cost) return null;
-    return { depotOutlay, tierCost: cheapestTier.cost, tierLabel: cheapestTier.label };
+    return {
+        depotOutlay,
+        tierCost: cheapestTier.cost,
+        tierLabel: cheapestTier.label,
+        needsFreighter: true,
+    };
 }
 
 // Trades reachable from `systemId`, ranked: rows the player can press now
@@ -326,10 +340,18 @@ export function bestTradesFrom(ctx, systemId, { limit = 3, vehicle, credits, che
         if (preview.options.length === 0) continue;
         if (preview.depotsNeeded > 0) {
             // Preview once the missing depots exist so the lane is priced as it
-            // will run. If it still cannot be created (port slots full, no idle
-            // freighter) keep the real preview and its real reason.
+            // will run (a depot opens the lane and changes no market). The
+            // original preview's reason and depot count are kept so the row
+            // still says what it needs and stays actionable, whichever of the
+            // two previews succeeds.
             const opened = buildPreview(
-                { ...ctx, gameState: withDepots(ctx.gameState, depotsMissing(ctx, from, to)) },
+                {
+                    ...ctx,
+                    gameState: withDepots(
+                        ctx.gameState,
+                        depotsMissing(ctx, from, to).map((system) => system.id)
+                    ),
+                },
                 from,
                 to,
                 path,
@@ -337,11 +359,18 @@ export function bestTradesFrom(ctx, systemId, { limit = 3, vehicle, credits, che
                 resolved.idle,
                 activeRoutes
             );
-            if (opened.ok) preview = opened;
+            if (opened.ok) {
+                preview = {
+                    ...opened,
+                    ok: false,
+                    reason: preview.reason,
+                    depotsNeeded: preview.depotsNeeded,
+                };
+            }
         }
         const { options, ...summary } = preview;
         const trade = { ...summary, ...options[0] };
-        const setup = trade.ok ? null : setupFor(trade, bank, cheapestTier);
+        const setup = trade.ok ? null : setupFor(trade, bank, cheapestTier, resolved.idle);
         trades.push({ ...trade, setup });
     }
     const rank = (trade) => (trade.ok ? 2 : trade.setup ? 1 : 0);
