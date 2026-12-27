@@ -23,6 +23,7 @@ import { advanceWorldDay, startNewWorld } from './modules/World.js';
 import { DAY_MS, dayProgress } from './modules/Motion.js';
 import { PanelSections } from './modules/PanelSections.js';
 import { PhoneDrawer } from './modules/PhoneDrawer.js';
+import { toast } from './modules/Notify.js';
 
 class Game {
     constructor() {
@@ -482,6 +483,10 @@ class Game {
 
         advanceWorldDay(this);
 
+        // Rival expansion and lane contests are observational: the headless
+        // sim never drains alerts, the browser surfaces them as info toasts.
+        for (const alert of this.aiCompetitorManager.drainAlerts()) toast(alert, 'info');
+
         // AS-POLISH:4 - negative cash flow gets a low procedural double pulse
         // once per day while the charter is still running. Audio.play already
         // no-ops when locked or muted; no external asset is loaded.
@@ -600,6 +605,7 @@ class Game {
         this.vehicleManager.vehicles = [];
         this.routeManager.routes = [];
         this.aiCompetitorManager.aiPlayers = [];
+        this.aiCompetitorManager.alerts = [];
         this.marketPressure.reset();
         // A fresh charter carries no pending dispatch or modifiers; the modal
         // closes and the background stops being inert.

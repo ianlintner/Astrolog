@@ -2,6 +2,7 @@
 import { BALANCE } from './balance.js';
 import { tripDays } from './Economy.js';
 import { completedOnboardingState } from './Onboarding.js';
+import { normalizeAIStrategy, normalizeAlertDay, normalizeContest } from './AICompetitor.js';
 
 export const SAVE_VERSION = 7;
 
@@ -206,9 +207,11 @@ export class SaveManager {
         return aiCompetitorManager.aiPlayers.map((ai) => ({
             id: ai.id,
             name: ai.name,
+            strategy: normalizeAIStrategy(ai.strategy, ai.aggression <= 0.3 ? 'easy' : 'medium'),
             credits: ai.credits,
             aggression: ai.aggression,
             efficiency: ai.efficiency,
+            lastAlertDay: normalizeAlertDay(ai.lastAlertDay),
             depots: { ...ai.depots },
             warehouses: { ...ai.warehouses },
             vehicles: ai.vehicles.map((v) => ({
@@ -234,6 +237,7 @@ export class SaveManager {
                 active: r.active,
                 hasExclusiveRights: r.hasExclusiveRights,
                 owner: r.owner ?? 'rival',
+                contest: normalizeContest(r.contest),
             })),
             tradeRights: ai.tradeRights.map((tr) => ({ ...tr })),
         }));
@@ -331,12 +335,21 @@ export class SaveManager {
      * @param {Array} savedAIPlayers - Saved AI players data
      */
     restoreAIPlayers(aiCompetitorManager, savedAIPlayers) {
+        // A future alert day would silently suppress every later notice, so a
+        // restored day is validated against the current day when known.
+        const nowDay = Number.isFinite(aiCompetitorManager?.gameState?.day)
+            ? aiCompetitorManager.gameState.day
+            : null;
         aiCompetitorManager.aiPlayers = savedAIPlayers.map((ai) => ({
             id: ai.id,
             name: ai.name,
+            // Ticket-1 v7 saves have neither field: backfill deterministically
+            // from the difficulty signature so they load without migration.
+            strategy: normalizeAIStrategy(ai.strategy, ai.aggression <= 0.3 ? 'easy' : 'medium'),
             credits: ai.credits,
             aggression: ai.aggression,
             efficiency: ai.efficiency,
+            lastAlertDay: normalizeAlertDay(ai.lastAlertDay, nowDay),
             depots: { ...ai.depots },
             warehouses: { ...ai.warehouses },
             vehicles: ai.vehicles.map((v) => ({
@@ -362,8 +375,12 @@ export class SaveManager {
                 active: r.active,
                 hasExclusiveRights: r.hasExclusiveRights,
                 owner: this.routeOwner(r, 'rival'),
+                contest: normalizeContest(r.contest),
             })),
             tradeRights: ai.tradeRights.map((tr) => ({ ...tr })),
         }));
+        // Queued notices belong to the old world and must not surface after a
+        // load. A contest still waiting for its turn is kept on its route.
+        aiCompetitorManager.alerts = [];
     }
 }

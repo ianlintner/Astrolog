@@ -71,6 +71,17 @@ export const BALANCE = Object.freeze({
     aiPlayerLaneBias: 0.5,
     portSlotCost: 30000,
 
+    // Reactive rivals: each expands up to aiMaxDepots depots and one more freighter
+    // than it has depots, with at least aiAlertIntervalDays between its notices.
+    aiMaxDepots: 6,
+    aiAlertIntervalDays: 10,
+    // Credits/day a rival's opening lane should earn: enough to buy a second ship.
+    aiFirstLaneIncome: 7500,
+    // Hub Contest: extra weight for running the player's own lane (1 = doubled).
+    aiContestPremium: 1,
+    // Scout Blitz: lean towards short hops between lanes of similar value.
+    aiFrontierSpeedWeight: 0.02,
+
     // Charter aliases: the standard charter keeps today's values exactly.
     // Prefer the active definition (charter.definition) in new code.
     charterTarget: CHARTERS.standard.target,
