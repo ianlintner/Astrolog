@@ -58,6 +58,7 @@ const geometryProbe = (page) =>
             original(x, y, w, h);
         };
         try {
+            renderer.render();
             renderer.renderLabels(ctx);
         } finally {
             ctx.fillRect = original;
@@ -79,6 +80,14 @@ const geometryProbe = (page) =>
                         }`
                     );
                 }
+            }
+        }
+        // Toasts must also stay clear of the hint bar and every star-label
+        // plate; AS-LIVING:3's clamp is what guarantees this.
+        for (const [ti, toastRect] of toasts.entries()) {
+            if (hit(toastRect, hint)) collisions.push(`toast${ti} vs hint`);
+            for (const [li, plate] of plates.entries()) {
+                if (hit(toastRect, plate)) collisions.push(`toast${ti} vs label${li}`);
             }
         }
         return {

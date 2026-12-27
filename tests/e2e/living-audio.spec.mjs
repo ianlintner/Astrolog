@@ -97,6 +97,7 @@ const geometryProbe = (page) =>
             original(x, y, w, h);
         };
         try {
+            renderer.render();
             renderer.renderLabels(ctx);
         } finally {
             ctx.fillRect = original;
@@ -115,6 +116,14 @@ const geometryProbe = (page) =>
                     collisions.push(
                         `${button.id} vs ${index < 1 ? 'hint' : index < 1 + toasts.length ? 'toast' : 'label'}`
                     );
+            }
+        }
+        // Toasts must also stay clear of the hint bar and every star-label
+        // plate; AS-LIVING:3's clamp is what guarantees this.
+        for (const [ti, toastRect] of toasts.entries()) {
+            if (hit(toastRect, hint)) collisions.push(`toast${ti} vs hint`);
+            for (const [li, plate] of plates.entries()) {
+                if (hit(toastRect, plate)) collisions.push(`toast${ti} vs label${li}`);
             }
         }
         return {
@@ -188,6 +197,10 @@ for (const [width, height] of [
             }
         }
 
+        // Screenshot while the live toasts are still present and the map has
+        // just been painted - the reload check below clears the toast band.
+        if (width === 1280) await shot(page, 'living-hud-1280.png');
+
         // Master [SND] mutes everything: no SFX or music oscillators may start.
         await sound.click();
         await expect(sound).toHaveAttribute('aria-pressed', 'true');
@@ -214,7 +227,6 @@ for (const [width, height] of [
         expect(await page.evaluate(() => localStorage.getItem('astrolog-music-muted'))).toBe('1');
         expect(await page.evaluate(() => localStorage.getItem('astrolog-muted'))).toBe('0');
 
-        if (width === 1280) await shot(page, 'living-hud-1280.png');
         expect(errors, `console errors: ${errors.join('; ')}`).toEqual([]);
     });
 }

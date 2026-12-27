@@ -181,6 +181,39 @@ test('mood transitions are smooth and derived from storm/charter state', () => {
     }
 });
 
+test('page visibility pauses and restores the soundtrack', async () => {
+    const listeners = new Map();
+    const fakeDocument = {
+        visibilityState: 'visible',
+        addEventListener(type, fn) {
+            listeners.set(type, fn);
+        },
+        removeEventListener(type, fn) {
+            if (listeners.get(type) === fn) listeners.delete(type);
+        },
+    };
+    const previousDocument = globalThis.document;
+    globalThis.document = fakeDocument;
+    const { audio, music, ctx } = setup();
+    try {
+        audio.unlock();
+        const master = ctx.gains[1];
+        assert.ok(master.gain.value > 0);
+        fakeDocument.visibilityState = 'hidden';
+        listeners.get('visibilitychange')();
+        assert.equal(master.gain.value, 0, 'hidden tab ramps music to silence');
+        fakeDocument.visibilityState = 'visible';
+        listeners.get('visibilitychange')();
+        assert.ok(master.gain.value > 0 && master.gain.value <= 0.06);
+        music.destroy();
+        assert.equal(listeners.has('visibilitychange'), false, 'teardown removes the listener');
+    } finally {
+        delete globalThis.AudioContext;
+        if (previousDocument === undefined) delete globalThis.document;
+        else globalThis.document = previousDocument;
+    }
+});
+
 test('destroy unsubscribes and stops all synth voices', () => {
     let stopped = 0;
     const { audio, music, ctx } = setup();

@@ -102,8 +102,18 @@ export function createAmbientMusic(audio, storage) {
         for (const osc of droneOscillators) ramp(osc.detune, settings.detune);
     }
 
+    let hidden = false;
+    const onVisibility = () => {
+        hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+        applyMood();
+        if (!hidden) start();
+    };
+    if (typeof document !== 'undefined' && document.addEventListener) {
+        document.addEventListener('visibilitychange', onVisibility);
+    }
+
     function effectiveGain() {
-        return audio?.isMuted?.() || muted ? 0 : MASTER_MUSIC_GAIN;
+        return audio?.isMuted?.() || muted || hidden ? 0 : MASTER_MUSIC_GAIN;
     }
 
     function start() {
@@ -237,6 +247,9 @@ export function createAmbientMusic(audio, storage) {
         destroy() {
             stopped = true;
             unsubscribe();
+            if (typeof document !== 'undefined' && document.removeEventListener) {
+                document.removeEventListener('visibilitychange', onVisibility);
+            }
             clearNodes();
         },
     };
