@@ -849,7 +849,8 @@ button:active {
 
 #toasts {
     position: fixed;
-    top: 42px;
+    /* AS-LIVING:4 - clear the 44px HUD row (top 8 + 44 = 52) at every width. */
+    top: 60px;
     left: var(--space-2);
     z-index: 3000;
     display: flex;
@@ -990,54 +991,47 @@ button:active {
     color: var(--color-white);
 }
 
-/* AS-FIT: the two fixed HUD buttons sit outside #ui-panel, so the panel's
-   touch floor never reaches them. The 44px minimum applies at every width:
-   short landscape windows and phones both need finger-sized targets. */
-#help-button {
+/* AS-LIVING:4 - one flex row owns all three fixed HUD controls. The old
+   per-button `position: fixed; right: ...` rules are gone: independent
+   absolute offsets were the source of overlap when the third button appeared. */
+#map-controls {
     position: fixed;
     top: var(--space-2);
-    right: 370px;
-    min-width: 44px;
-    min-height: 44px;
+    right: 358px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    z-index: 1500;
+}
+
+#map-controls button {
+    position: static;
+    margin: 0;
+}
+
+#help-button,
+#btn-mute,
+#btn-music {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    background: #003300;
-    color: var(--color-green);
-    border: 1px solid var(--color-green);
-    padding: var(--space-1) var(--space-2);
-    cursor: pointer;
-    z-index: 1500;
-    font-family: var(--font-mono);
-    font-size: var(--font-xs);
-}
-
-#btn-mute {
-    position: fixed;
-    top: var(--space-2);
-    right: 442px;
+    /* 36x28 is the contract floor; AS-FIT's 44px touch floor applies at
+       every width, so keep 44 here to avoid regressing those specs. */
+    padding: 4px 6px;
     min-width: 44px;
     min-height: 44px;
     background: #003300;
     color: var(--color-green);
     border: 1px solid var(--color-green);
-    padding: var(--space-1);
     cursor: pointer;
-    z-index: 1500;
     font-family: var(--font-mono);
-    font-size: var(--font-base);
+    font-size: var(--font-xs);
     line-height: 18px;
+    white-space: nowrap;
 }
 
-#btn-mute[aria-pressed='true'] {
-    color: var(--color-green-soft);
-    background: #001a00;
-}
-
-/* AS-POLISH:3 - keep the sound toggle monochrome/terminal-styled even though
-   the game script writes its label as an OS emoji. The script-owned text is
-   hidden visually; the accessible name/title still describe the action. */
-#btn-mute {
+#btn-mute,
+#btn-music {
     font-size: 0;
 }
 
@@ -1047,12 +1041,31 @@ button:active {
     letter-spacing: 0.04em;
 }
 
+#btn-music::before {
+    content: '[MUS]';
+    font-size: var(--font-xs);
+    letter-spacing: 0.04em;
+}
+
 #btn-mute[aria-pressed='true']::before {
     content: '[OFF]';
     color: var(--color-green-soft);
 }
 
-#help-button:hover {
+#btn-music[aria-pressed='true']::before {
+    content: '[M--]';
+    color: var(--color-green-soft);
+}
+
+#btn-mute[aria-pressed='true'],
+#btn-music[aria-pressed='true'] {
+    color: var(--color-green-soft);
+    background: #001a00;
+}
+
+#help-button:hover,
+#btn-mute:hover,
+#btn-music:hover {
     background: #005500;
 }
 
@@ -1438,23 +1451,21 @@ button:active {
         transform: rotate(180deg);
     }
 
-    #help-button,
-    #btn-mute {
-        top: var(--space-2);
+    #map-controls {
         right: var(--space-2);
-        padding: var(--space-2);
+        gap: 6px;
     }
 
-    #btn-mute {
-        right: 82px;
-        font-size: var(--font-lg);
+    #help-button,
+    #btn-mute,
+    #btn-music {
+        top: var(--space-2);
+        padding: 8px 6px;
+        min-width: 44px;
+        min-height: 44px;
     }
 
-    /* Keep the terminal glyph on phone too (see the desktop mute rule). */
-    #btn-mute {
-        font-size: 0;
-    }
-
+    #btn-music::before,
     #btn-mute::before {
         font-size: var(--font-sm);
     }

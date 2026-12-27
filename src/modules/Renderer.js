@@ -1131,18 +1131,22 @@ export class Renderer {
     // rather than recomputing a hard-coded string.
     instructionHintBox(ctx = this.ctx) {
         ctx.font = '12px "Courier New", monospace';
+        // Short labels on touch and narrow desktop frames; the long phrase
+        // only fits when there is room to the right of the HUD controls.
         const hint = this.touchMode
-            ? 'Pan · Pinch · Tap star'
-            : 'Drag to pan | Scroll to zoom | Click systems to select';
-        const touchHint = 'Drag to pan | Pinch to zoom | Tap a system';
-        const usedHint =
-            this.touchMode && ctx.measureText(touchHint).width + 20 > this.logicalWidth - 160
-                ? hint
-                : this.touchMode
-                  ? touchHint
-                  : hint;
-        const width = Math.min(ctx.measureText(usedHint).width + 16, this.logicalWidth - 160);
-        return { left: 6, top: 6, right: 6 + width, bottom: 30, text: usedHint };
+            ? 'Pan · Pinch · Tap'
+            : this.logicalWidth < 620
+              ? 'Pan · Zoom · Click'
+              : 'Drag to pan | Scroll to zoom | Click systems to select';
+        let controlsWidth = 0;
+        if (typeof document !== 'undefined') {
+            const controls = document.getElementById('map-controls');
+            if (controls) controlsWidth = controls.getBoundingClientRect().width || 0;
+        }
+        const reserved = Math.max(195, controlsWidth + 18);
+        const maxWidth = Math.max(120, this.logicalWidth - reserved);
+        const width = Math.min(ctx.measureText(hint).width + 16, maxWidth);
+        return { left: 6, top: 6, right: 6 + width, bottom: 30, text: hint };
     }
 
     renderInstructions(ctx) {

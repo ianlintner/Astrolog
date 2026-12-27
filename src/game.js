@@ -14,6 +14,7 @@ import { SaveManager } from './modules/SaveManager.js';
 import { Random, seedFromSearch } from './modules/Random.js';
 import { EventManager } from './modules/Events.js';
 import { createAudio, defaultStorage } from './modules/Audio.js';
+import { createAmbientMusic } from './modules/AmbientMusic.js';
 import { Charter, isBetterResult, resultFrom, bestResultKey } from './modules/Charter.js';
 import { Onboarding } from './modules/Onboarding.js';
 import { OnboardingPanel } from './modules/OnboardingPanel.js';
@@ -32,10 +33,12 @@ class Game {
         // AS-FEEL:3 - synthesized SFX. createAudio only reads storage; the
         // AudioContext is constructed on the first user gesture, never at load.
         this.audio = createAudio({ storage: defaultStorage() });
+        this.ambientMusic = createAmbientMusic(this.audio);
         const unlock = () => this.audio.unlock();
         document.addEventListener('pointerdown', unlock, { once: true });
         document.addEventListener('keydown', unlock, { once: true });
         this.setupMuteButton();
+        this.setupMusicButton();
 
         // Collapsible panel sections restore their saved open/closed state.
         this.panelSections = new PanelSections();
@@ -151,6 +154,17 @@ class Game {
             this.audio
         );
         this.uiManager.setEventManager(this.eventManager, (key) => this.resolveEvent(key));
+        // AS-LIVING:4 - every dispatch open (newly triggered or restored from
+        // a save) plays the same alert chime. Detect the modal's open edge
+        // rather than the trigger call so both paths are covered.
+        const renderEventModal = this.uiManager.renderEventModal.bind(this.uiManager);
+        this.uiManager.renderEventModal = (...args) => {
+            const wasOpen = this.uiManager.isEventModalOpen();
+            const result = renderEventModal(...args);
+            if (!wasOpen && this.uiManager.isEventModalOpen()) this.audio.play('dispatch');
+            return result;
+        };
+        this.syncMusicMood();
 
         // Pass save/reset functions to UI manager
         this.uiManager.setSaveManager(
@@ -293,6 +307,33 @@ class Game {
         });
     }
 
+    // Independent [MUS] toggle: only the soundtrack is silenced; SFX keep
+    // playing. The fixed-width CSS glyph ([MUS]/[M--]) keeps geometry stable.
+    setupMusicButton() {
+        const button = document.getElementById('btn-music');
+        if (!button) return;
+        const render = () => {
+            const muted = this.ambientMusic.isMuted();
+            button.setAttribute('aria-pressed', String(muted));
+            button.title = muted ? 'Unmute music' : 'Mute music';
+        };
+        render();
+        button.addEventListener('click', () => {
+            this.ambientMusic.toggleMute();
+            render();
+        });
+    }
+
+    // One place derives the soundtrack mood from the live game; every state
+    // transition that can change it calls this.
+    syncMusicMood() {
+        this.ambientMusic?.syncMood({
+            eventManager: this.eventManager,
+            charter: this.charter,
+            gameState: this.gameState,
+        });
+    }
+
     // Lightweight keyboard map navigation. Form controls and modal overlays
     // keep their own key handling; [ / ] cycle systems, c recenters.
     setupKeyboardMapNav() {
@@ -355,6 +396,7 @@ class Game {
         this.starterVehicles =
             savedGame.onboarding?.starterVehicles ?? this.vehicleManager.getCount();
         this.renderer?.resetBackdrop(this.random.seed);
+        this.syncMusicMood();
     }
 
     saveGame() {
@@ -494,8 +536,10 @@ class Game {
 
         // Rival expansion and lane contests are observational: the headless
         // sim never drains alerts, the browser surfaces them as info toasts.
-        for (const alert of this.aiCompetitorManager.drainAlerts()) toast(alert, 'info');
-
+        const alertMessages = this.aiCompetitorManager.drainAlerts();
+        for (const alert of alertMessages) toast(alert, 'info');
+        if (alertMessages.length) this.audio.play('rival');
+        this.syncMusicMood();
         // AS-POLISH:4 - negative cash flow gets a low procedural double pulse
         // once per day while the charter is still running. Audio.play already
         // no-ops when locked or muted; no external asset is loaded.
@@ -554,6 +598,7 @@ class Game {
         // refresh on the same day too.
         this.updateDrawerSummary();
         this.saveGame();
+        this.syncMusicMood();
         // Resume the day clock: a fresh full interval and a full visual day.
         this.syncDayClock();
         return result;
@@ -621,7 +666,7 @@ class Game {
         this.uiManager?.renderEventModal?.();
         document.getElementById('event-modal')?.classList.remove('open');
         document.body?.classList?.remove('event-modal-open');
-        for (const id of ['game-container', 'help-button', 'btn-mute', 'toasts']) {
+        for (const id of ['game-container', 'help-button', 'btn-mute', 'btn-music', 'toasts']) {
             const element = document.getElementById(id);
             element?.removeAttribute?.('inert');
             element?.removeAttribute?.('aria-hidden');
@@ -644,6 +689,7 @@ class Game {
         }
         this.uiManager.setSelectedSystem(this.initialStartingSystem);
         this.uiManager.updateAll();
+        this.syncMusicMood();
         this.syncDayClock();
         if (!keepWelcomeHidden) this.welcome.show(this.charter.charterId);
         this.saveGame();

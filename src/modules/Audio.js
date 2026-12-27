@@ -77,6 +77,22 @@ export const SFX_RECIPES = {
         duration: 0.12,
         layers: [{ type: 'triangle', from: 175, to: 140, duration: 0.14, delay: 0.2 }],
     },
+    // AS-LIVING:4 - crisp two-note alert when Galactic Dispatch opens.
+    dispatch: {
+        type: 'sine',
+        from: 880,
+        to: 1320,
+        duration: 0.14,
+        layers: [{ type: 'sine', from: 1174, to: 1760, duration: 0.16, delay: 0.1 }],
+    },
+    // AS-LIVING:4 - low-mid tension cue when a rival contests a lane.
+    rival: {
+        type: 'triangle',
+        from: 196,
+        to: 146,
+        duration: 0.28,
+        layers: [{ type: 'sine', from: 98, to: 73, duration: 0.3, delay: 0.06 }],
+    },
 };
 
 const MASTER_GAIN = 0.15;
@@ -100,6 +116,17 @@ export function createAudio({ storage } = {}) {
     let ctx = null;
     let master = null;
     let unlocked = false;
+    const subscribers = new Set();
+
+    function notify() {
+        for (const fn of [...subscribers]) {
+            try {
+                fn();
+            } catch {
+                // A broken subscriber must never break audio controls.
+            }
+        }
+    }
 
     function tone(recipe, delay = 0) {
         const start = ctx.currentTime + delay;
@@ -121,6 +148,15 @@ export function createAudio({ storage } = {}) {
     }
 
     return {
+        // The one lazily-created context; null until the first user gesture.
+        getContext() {
+            return ctx;
+        },
+        onStateChange(fn) {
+            if (typeof fn !== 'function') return () => {};
+            subscribers.add(fn);
+            return () => subscribers.delete(fn);
+        },
         unlock() {
             try {
                 if (!unlocked) {
@@ -133,6 +169,7 @@ export function createAudio({ storage } = {}) {
                     unlocked = true;
                 }
                 if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+                notify();
             } catch {
                 ctx = null;
                 master = null;
@@ -151,8 +188,16 @@ export function createAudio({ storage } = {}) {
             }
         },
         setMuted(value) {
-            muted = !!value;
-            writeMuted(store, muted);
+            const next = !!value;
+            if (next !== muted) {
+                muted = next;
+                writeMuted(store, muted);
+                notify();
+            }
+        },
+        toggleMute() {
+            this.setMuted(!muted);
+            return muted;
         },
         isMuted() {
             return muted;
