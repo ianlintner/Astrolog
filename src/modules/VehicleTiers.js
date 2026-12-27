@@ -1,6 +1,6 @@
 // VehicleTiers.js - DOM-free, shared freighter-tier lookup and purchase rule.
 // All numbers come from balance.js; no caller hard-codes a price or spec.
-import { BALANCE } from './balance.js';
+import { BALANCE, getCharter } from './balance.js';
 import { eventAccessors, fuelCost, trueMargin, tripProgress } from './Economy.js';
 
 export function getTier(id) {
@@ -30,7 +30,7 @@ export function tierDailyNet(route, tier, eventManager = null) {
  * tie-break/fallback. Returns null when nothing is affordable.
  */
 export function pickTier(credits, reserve, candidateRoute = null, eventManager = null) {
-    const tiers = Object.values(BALANCE.vehicleTiers);
+    const tiers = Object.values(BALANCE.vehicleTiers).filter((tier) => !tier.starterOnly);
     const affordable = tiers.filter((tier) => tier.cost + reserve <= credits);
     if (affordable.length === 0) return null;
 
@@ -45,6 +45,26 @@ export function pickTier(credits, reserve, candidateRoute = null, eventManager =
         }
     }
     return best;
+}
+
+/**
+ * The starter courier is a one-time charter offer: it is available only while
+ * the fleet is still the two free starter hulls, and never after. The flag is
+ * derived from fleet size, so old saves and reloads need no migration.
+ */
+export function starterOfferAvailable(fleetSize, charterId = BALANCE.defaultCharter) {
+    const tier = getTier('starter');
+    const allowed = getCharter(charterId).starterOffer === true;
+    return Boolean(tier.starterOnly) && allowed && fleetSize <= BALANCE.starterFleetSize;
+}
+
+/**
+ * Tier ids the player may buy at the current fleet size. The offer disappears
+ * from the shop for good once the third hull joins the fleet; rivals always see
+ * only the permanent tiers.
+ */
+export function availableTierIds(fleetSize, charterId = BALANCE.defaultCharter) {
+    return tierIds().filter((id) => id !== 'starter' || starterOfferAvailable(fleetSize, charterId));
 }
 
 // Stable tier ids, cheapest first; useful for reports and tests.

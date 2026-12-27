@@ -23,7 +23,9 @@ import { StarSystemManager } from '../src/modules/StarSystem.js';
 import { VehicleManager } from '../src/modules/Vehicle.js';
 import {
     DEFAULT_TIER,
+    getTier,
     pickTier,
+    starterOfferAvailable,
     tierDailyNet,
     tierIds,
     tierMix,
@@ -223,6 +225,25 @@ function greedyTurn(world) {
     // Buy a freighter when none is idle, one is affordable together with the depots
     // its route needs, and that route would out-earn the new freighter's upkeep.
     let idle = vehicleManager.getAvailableVehicles()[0];
+    if (!idle) {
+        // The one-time starter courier is the bridge between the second route
+        // and the first full-price freighter. It is deliberately outside the
+        // shared pickTier rule, so rivals and later fleet growth are unchanged.
+        const offer = starterOfferAvailable(vehicleManager.getCount(), world.charter.charterId)
+            ? getTier('starter')
+            : null;
+        const offerCandidate = offer
+            ? bestAvailableRoute(world, offer, gameState.credits - GREEDY.cashBuffer)
+            : null;
+        if (
+            offerCandidate &&
+            tierDailyNet(offerCandidate, offer, world.eventManager) > BALANCE.dailyUpkeepPerVehicle &&
+            offerCandidate.outlay + offer.cost + GREEDY.cashBuffer <= gameState.credits
+        ) {
+            gameState.spend(offer.cost);
+            idle = vehicleManager.createVehicle(offer.id);
+        }
+    }
     if (!idle) {
         // Price the tiers against the same lane the player would run next, using
         // the shared pickTier rule the rivals use.
