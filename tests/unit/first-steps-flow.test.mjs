@@ -306,15 +306,21 @@ describe('following the next-step hint advances the checklist', () => {
             ...onboarding.state,
             steps: { depot: true, route: true, delivery: true, freighter: false },
         };
+        // A fresh standard charter still has the one-time starter courier on
+        // offer (fleet of two), so it is the cheapest tier the shop lists.
+        const offer = BALANCE.vehicleTiers.starter;
         const scout = BALANCE.vehicleTiers.scout;
-        // 230,000-239,999 credits: only the Scout is affordable and the shop
-        // defaults to the Hauler, so the hint must name the Scout.
-        const hint = nextStepHint(state, scout.cost + 5000, ctx(BALANCE.defaultVehicleTier));
-        assert.match(hint, /pick Scout, then Buy/);
-        // Once the player has picked the Scout, pressing Buy works.
-        assert.match(
-            nextStepHint(state, scout.cost + 5000, ctx(scout.id)),
-            /press Buy now, Scout is affordable/
+        const betweenOfferAndScout = offer.cost + (scout.cost - offer.cost) / 2;
+        // 50,000-229,999 credits on a two-hull fleet: only the starter courier
+        // is affordable and the shop defaults to the Hauler, so the hint must
+        // name the courier.
+        const hint = nextStepHint(state, betweenOfferAndScout, ctx(BALANCE.defaultVehicleTier));
+        assert.ok(hint.includes(`pick ${offer.label}, then Buy`));
+        // Once the player has picked the courier, pressing Buy works.
+        assert.ok(
+            nextStepHint(state, betweenOfferAndScout, ctx(offer.id)).includes(
+                `press Buy now, ${offer.label} is affordable`
+            )
         );
         // At 240,000 with the Hauler selected, Buy just works.
         assert.match(
@@ -326,5 +332,20 @@ describe('following the next-step hint advances the checklist', () => {
             nextStepHint(state, BALANCE.vehicleTiers.hauler.cost, ctx('liner')),
             /pick an affordable freighter, then Buy/
         );
+        // Once the fleet grows past the starter size, the offer is retired and
+        // the Scout becomes the cheapest tier the shop lists again.
+        world.vehicleManager.createVehicle('hauler');
+        try {
+            assert.match(
+                nextStepHint(state, scout.cost + 5000, ctx(BALANCE.defaultVehicleTier)),
+                /pick Scout, then Buy/
+            );
+            assert.match(
+                nextStepHint(state, scout.cost + 5000, ctx(scout.id)),
+                /press Buy now, Scout is affordable/
+            );
+        } finally {
+            world.vehicleManager.vehicles.pop();
+        }
     });
 });

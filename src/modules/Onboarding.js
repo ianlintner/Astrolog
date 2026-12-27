@@ -2,6 +2,7 @@
 // Importable by node --test: no document, window or localStorage access here.
 import { BALANCE } from './balance.js';
 import { bestTradesFrom } from './Planner.js';
+import { availableTierIds, getTier } from './VehicleTiers.js';
 
 export const ONBOARDING_STEPS = Object.freeze(['depot', 'route', 'delivery', 'freighter']);
 
@@ -12,9 +13,6 @@ export const STEP_LABELS = Object.freeze({
     freighter: 'Buy a freighter',
 });
 
-const CHEAPEST_FREIGHTER = Math.min(
-    ...Object.values(BALANCE.vehicleTiers).map((tier) => tier.cost)
-);
 const fmtCr = (value) =>
     Math.floor(value)
         .toString()
@@ -164,12 +162,25 @@ function deliveryHint(state, ctx) {
     return ctx.plannerCtx && ctx.starSystemManager ? routeHint(ctx) : reroute;
 }
 
+// Tiers the shop really offers right now. The one-time starter courier is
+// included only when a caller supplies the live fleet (the HUD passes the
+// vehicleManager in ctx) and the offer is still live; with no ctx at all the
+// hint describes the permanent tiers rather than assuming the offer.
+function shopTiers(ctx) {
+    const fleetSize = ctx?.vehicleManager?.getCount?.() ?? ctx?.fleetSize ?? null;
+    const charterId = ctx?.charterId ?? BALANCE.defaultCharter;
+    return availableTierIds(fleetSize ?? Infinity, charterId)
+        .map((id) => getTier(id))
+        .sort((a, b) => a.cost - b.cost);
+}
+
 function freighterHint(credits, ctx) {
-    if (credits < CHEAPEST_FREIGHTER) {
-        return `Next: save ${fmtCr(CHEAPEST_FREIGHTER)} cr for a freighter.`;
-    }
-    const sorted = Object.values(BALANCE.vehicleTiers).sort((a, b) => a.cost - b.cost);
+    const sorted = shopTiers(ctx);
     const cheapest = sorted[0];
+    if (!cheapest) return 'Next: pick a freighter, then press Buy.';
+    if (credits < cheapest.cost) {
+        return `Next: save ${fmtCr(cheapest.cost)} cr for a freighter.`;
+    }
     const nextCheapest = sorted[1] ?? cheapest;
     if (credits < nextCheapest.cost) {
         // The shop defaults to the Hauler, which is not affordable yet: name
@@ -181,11 +192,12 @@ function freighterHint(credits, ctx) {
         return `Next: pick ${cheapest.label}, then Buy.`;
     }
     if (!ctx?.selectedTierId) return 'Next: pick a freighter, then press Buy.';
-    const selected = BALANCE.vehicleTiers[ctx.selectedTierId];
-    if (selected && credits < selected.cost) {
+    const selected = sorted.find((tier) => tier.id === ctx.selectedTierId);
+    if (!selected) return 'Next: pick an affordable freighter, then Buy.';
+    if (credits < selected.cost) {
         return 'Next: pick an affordable freighter, then Buy.';
     }
-    return `Next: press Buy (${selected?.label ?? 'freighter'}).`;
+    return `Next: press Buy (${selected.label}).`;
 }
 
 const asCount = (value, fallback = null) => (Number.isFinite(value) ? value : fallback);

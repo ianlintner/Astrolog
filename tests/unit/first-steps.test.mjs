@@ -47,20 +47,21 @@ describe('next-step hint', () => {
     });
 
     test('the freighter step quotes the real cheapest price until it is affordable', () => {
-        const cheapest = Math.min(...Object.values(BALANCE.vehicleTiers).map((t) => t.cost));
         const state = stateWith('depot', 'route', 'delivery');
+        // With no ctx the hint describes the permanent tiers; the one-time
+        // starter courier is only counted when the live fleet is supplied.
+        const permanent = Object.values(BALANCE.vehicleTiers)
+            .filter((tier) => !tier.starterOnly)
+            .sort((a, b) => a.cost - b.cost);
+        const cheapest = permanent[0];
         assert.ok(
-            nextStepHint(state, cheapest - 1)
+            nextStepHint(state, cheapest.cost - 1)
                 .replace(/\u00a0/g, '')
-                .includes(`${cheapest} cr`)
+                .includes(`${cheapest.cost} cr`)
         );
-        assert.match(nextStepHint(state, cheapest), /pick Scout, then Buy/);
-        const nextCheapest = Math.min(
-            ...Object.values(BALANCE.vehicleTiers)
-                .map((t) => t.cost)
-                .filter((cost) => cost > cheapest)
-        );
-        assert.match(nextStepHint(state, nextCheapest), /pick a freighter, then press Buy/);
+        assert.ok(nextStepHint(state, cheapest.cost).includes(`pick ${cheapest.label}, then Buy`));
+        const nextCheapest = permanent[1] ?? cheapest;
+        assert.match(nextStepHint(state, nextCheapest.cost), /pick a freighter, then press Buy/);
     });
 });
 
