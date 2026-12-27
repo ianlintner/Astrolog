@@ -95,9 +95,8 @@ export const BALANCE = Object.freeze({
     warehouseCost: 20000,
     // Alias for the default tier's price: every existing price hook reads this.
     vehicleCost: VEHICLE_TIERS[DEFAULT_VEHICLE_TIER].cost,
-    // One-time charter subsidy for the player's first extra freighter. It is
-    // keyed on the starter fleet size, so it needs no save field or migration:
-    // once the fleet grows past two the full price applies again.
+    // AS-START:4: the starter courier is offered for the two free hulls only;
+    // fleet size is the flag, so no save field or migration is needed.
     starterFleetSize: 2,
     exclusiveRightsCost: 150000,
 
