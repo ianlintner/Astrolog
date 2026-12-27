@@ -170,7 +170,17 @@ class Game {
         // a save) plays the same alert chime. UIManager reports the modal's
         // open edge once, from renderEventModal: a restored dispatch renders
         // during setEventManager, before any caller could observe it.
-        this.uiManager.setDispatchOpenListener(() => this.audio.play('dispatch'));
+        // Before the first gesture no AudioContext exists yet, so play() would
+        // drop the cue; remember it as pending and replay it once the shared
+        // context is actually running, if the dispatch is still on screen.
+        this.uiManager.setDispatchOpenListener(() => {
+            if (this.audio.isRunning()) {
+                this.audio.play('dispatch');
+            } else {
+                this.pendingDispatchCue = true;
+            }
+        });
+        this.audio.onStateChange?.(() => this.flushPendingDispatchCue?.());
         this.uiManager.setEventManager(this.eventManager, (key) => this.resolveEvent(key));
         this.syncMusicMood();
 
@@ -334,6 +344,20 @@ class Game {
             this.ambientMusic.toggleMute();
             render();
         });
+    }
+
+    // Replay the dispatch chime that arrived before the shared context was
+    // running (a dispatch restored from a save, opened at page load). Fires
+    // once per open edge, and only while the modal is still showing.
+    flushPendingDispatchCue() {
+        if (!this.pendingDispatchCue) return;
+        if (!this.uiManager?.isEventModalOpen?.()) {
+            this.pendingDispatchCue = false;
+            return;
+        }
+        if (!this.audio.isRunning()) return;
+        this.pendingDispatchCue = false;
+        this.audio.play('dispatch');
     }
 
     // One place derives the soundtrack mood from the live game; every state
@@ -613,6 +637,9 @@ class Game {
         }
         this.marketPressure.reapply();
         this.uiManager.updateAll();
+        // A dispatch resolved before the first gesture must never replay its
+        // deferred chime later: the modal it belonged to is gone.
+        this.pendingDispatchCue = false;
         // The phone drawer repeats the credits/day readout; a dispatch choice
         // pays out (or spends) and grants depots on the spot, so it must
         // refresh on the same day too.
@@ -688,6 +715,7 @@ class Game {
         this.marketPressure.reset();
         // A fresh charter carries no pending dispatch or modifiers; the modal
         // closes and the background stops being inert.
+        this.pendingDispatchCue = false;
         this.uiManager?.renderEventModal?.();
         document.getElementById('event-modal')?.classList.remove('open');
         document.body?.classList?.remove('event-modal-open');

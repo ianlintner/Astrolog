@@ -143,8 +143,9 @@ export function createAmbientMusic(audio, storage) {
     // The arpeggio cadence follows the mood: retime the timer whenever the mood
     // changes so the running graph is never stuck at the old tempo.
     function retimeArp() {
-        if (!nodes || arpTimer === null) return;
+        if (!nodes) return;
         clearArpTimer();
+        if (effectiveGain() === 0 || !audio?.isRunning?.()) return;
         arpTimer = setInterval(step, MOOD_SETTINGS[mood].interval);
     }
 

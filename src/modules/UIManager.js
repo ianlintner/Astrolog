@@ -66,6 +66,11 @@ export class UIManager {
         this.onEventChoice = onChoice;
         this.setupEventModal();
         this.renderEventModal();
+        // A dispatch restored from a save renders right here, during boot and
+        // before any user gesture could unlock audio. Replay the open-edge
+        // listener for that already-open modal so the chime still fires once
+        // the listener exists (it is dropped by the audio layer until unlock).
+        if (this.eventWasOpen && this.onDispatchOpen) this.onDispatchOpen();
     }
 
     // One listener for the modal's open edge: a freshly triggered dispatch and

@@ -1145,23 +1145,34 @@ export class Renderer {
     // the hint is dropped rather than drawn clipped or overflowing.
     instructionHintBox(ctx = this.ctx) {
         ctx.font = '12px "Courier New", monospace';
-        const short = this.touchMode ? TOUCH_HINT : this.logicalWidth < 620 ? SHORT_HINT : null;
-        const wide = WIDE_HINT;
+        // The short label is the contract's narrow-desktop/phone copy. A phone
+        // always gets TOUCH_HINT; a narrow desktop gets SHORT_HINT. Wider
+        // frames try the full sentence first and fall back to SHORT_HINT.
+        const narrow = this.touchMode || this.logicalWidth < 620;
+        const short = this.touchMode ? TOUCH_HINT : SHORT_HINT;
 
+        // The fixed HUD row is the real bound: measure its painted left edge in
+        // canvas space rather than guessing a width, and fall back to a
+        // conservative CSS approximation when there is no DOM (unit tests).
         let controlsLeft = null;
         if (typeof document !== 'undefined') {
-            const rect = document.getElementById('map-controls')?.getBoundingClientRect?.();
+            const col = document.getElementById('map-controls');
+            const rect = col?.getBoundingClientRect?.();
             const canvasRect = this.canvas?.getBoundingClientRect?.();
             if (rect && canvasRect && rect.width > 0) controlsLeft = rect.left - canvasRect.left;
         }
-        // No DOM (or a zero-width row): approximate the CSS slot instead.
-        if (controlsLeft === null) controlsLeft = this.touchMode ? this.logicalWidth - 140 : 240;
+        if (controlsLeft === null) {
+            controlsLeft = this.touchMode ? this.logicalWidth - 140 : 240;
+        }
 
+        const candidates = narrow ? [short] : [WIDE_HINT, SHORT_HINT];
+
+        // 1) Prefer the requested label if it leaves >= 50px of air before the
+        //    row. The plate is measured with the same font the hint paints in.
         const clearance = 50;
         const rightEdge = Math.max(10, controlsLeft - clearance);
         // Text starts at x=10 and the plate has 6px left + 10px right margin.
         const plateWidth = (label) => ctx.measureText(label).width + 16;
-        const candidates = short ? [short] : [wide, SHORT_HINT];
         let text = '';
         let width = 0;
         for (const candidate of candidates) {
