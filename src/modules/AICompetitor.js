@@ -13,6 +13,26 @@ import {
 } from './Economy.js';
 import { Random } from './Random.js';
 
+export const AI_STRATEGIES = Object.freeze({
+    'hub-contest': Object.freeze({
+        label: 'Hub Contest',
+        tiers: ['liner', 'hauler', 'scout'],
+    }),
+    'scout-blitz': Object.freeze({
+        label: 'Scout Blitz',
+        tiers: ['scout', 'hauler', 'liner'],
+    }),
+});
+
+// Deterministic fallback for the original 2-argument createAIPlayer calls.
+export function defaultAIStrategy(difficulty) {
+    return difficulty === 'easy' ? 'scout-blitz' : 'hub-contest';
+}
+
+export function aiStrategyLabel(strategy) {
+    return AI_STRATEGIES[strategy]?.label ?? AI_STRATEGIES['hub-contest'].label;
+}
+
 export class AICompetitorManager {
     constructor(
         gameState,
@@ -30,9 +50,13 @@ export class AICompetitorManager {
         this.marketPressure = marketPressure;
 
         this.aiPlayers = [];
+        this.alerts = [];
     }
 
-    createAIPlayer(name, difficulty = 'medium') {
+    createAIPlayer(name, difficulty = 'medium', strategy) {
+        // The third argument is optional: legacy 2-argument callers get a
+        // deterministic strategy derived from difficulty.
+        const resolved = AI_STRATEGIES[strategy] ? strategy : defaultAIStrategy(difficulty);
         // Starting capital scales with BALANCE.aiStartingCredits so rivals can always
         // afford their first freighter at whatever price the economy sets.
         const startingCredits = (scale) => Math.round(BALANCE.aiStartingCredits * scale);
@@ -47,9 +71,11 @@ export class AICompetitorManager {
         const aiPlayer = {
             id: this.aiPlayers.length,
             name: name,
+            strategy: resolved,
             credits: settings.startingCredits,
             aggression: settings.aggression,
             efficiency: settings.efficiency,
+            lastAlertDay: null,
             depots: {},
             warehouses: {},
             vehicles: [],
@@ -115,6 +141,98 @@ export class AICompetitorManager {
             .map(Number);
     }
 
+    // Distinct strategies: hub-contest chases the player's profitable hubs
+    // with heavy freighters; scout-blitz prefers fast, uncontested frontier
+    // lanes. Both rank only systems that can actually trade with an existing
+    // depot, so a new depot is never bought without a route to use it.
+    // Strategy shapes the fleet: hub-contest buys the biggest freighter it
+    // can afford (Liners when rich), scout-blitz keeps buying fast Scouts.
+    pickStrategyTier(aiPlayer, candidateRoute) {
+        const preferred = AI_STRATEGIES[aiPlayer.strategy]?.tiers ?? [];
+        const affordable = preferred.find((tierId) => {
+            const tier = getTier(tierId);
+            return tier && aiPlayer.credits >= tier.cost + BALANCE.aiFleetReserve;
+        });
+        if (!affordable) return pickTier(aiPlayer.credits, BALANCE.aiFleetReserve, candidateRoute);
+        return getTier(affordable);
+    }
+
+    expansionVehicle(aiPlayer) {
+        const preferred =
+            AI_STRATEGIES[aiPlayer.strategy]?.tiers ?? AI_STRATEGIES['hub-contest'].tiers;
+        const id = preferred.find(
+            (tierId) => BALANCE.vehicleTiers[tierId]?.cost <= aiPlayer.credits
+        );
+        return getTier(id ?? preferred[preferred.length - 1]);
+    }
+
+    expansionCandidates(aiPlayer, depotIds) {
+        const vehicle = this.expansionVehicle(aiPlayer);
+        const playerLanes = this.playerLaneScores();
+        const scores = this.findProfitableSystems().map((id) => ({ id, base: 0 }));
+        // findProfitableSystems may omit a systems outside its top ten; the
+        // full set matters for rivals that keep expanding.
+        for (const sys of this.starSystemManager.starSystems) {
+            if (!scores.some((c) => c.id === sys.id)) scores.push({ id: sys.id, base: 0 });
+        }
+
+        const ranked = [];
+        for (const candidate of scores) {
+            if (depotIds.includes(candidate.id)) continue;
+            let best = null;
+            for (const depotId of depotIds) {
+                const route = this.routeBetween(candidate.id, depotId, vehicle);
+                if (!route) continue;
+                const net = netPerTrip(route, vehicle) * tripProgress(route.path, vehicle.speed);
+                const contested = [...playerLanes.keys()].some(
+                    (key) => key.startsWith(`${candidate.id}>`) || key.includes(`>${candidate.id}:`)
+                );
+                const playerBonus =
+                    (playerLanes.get(laneKey(route.from, route.to, route.good)) ?? 0) +
+                    (playerLanes.get(laneKey(route.to, route.from, route.good)) ?? 0);
+                let score = net;
+                if (aiPlayer.strategy === 'hub-contest') {
+                    score += playerBonus * BALANCE.aiPlayerLaneBias;
+                } else {
+                    // Frontier: short paths and no player traffic score higher.
+                    score +=
+                        (1 / route.path.length) * BALANCE.aiFrontierSpeedWeight * 100000 -
+                        (contested ? playerBonus * BALANCE.aiPlayerLaneBias : 0);
+                }
+                if (!best || score > best.score) best = { score, route, depotId };
+            }
+            if (best) ranked.push({ ...candidate, ...best });
+        }
+        ranked.sort((a, b) => b.score - a.score || a.id - b.id);
+        return ranked;
+    }
+
+    routeBetween(fromId, toId, vehicle) {
+        const from = this.starSystemManager.getSystem(fromId);
+        const to = this.starSystemManager.getSystem(toId);
+        if (!from || !to || !vehicle) return null;
+        const path = this.starSystemManager.findPath(fromId, toId);
+        if (!path) return null;
+        let best = null;
+        for (const exp of from.exports) {
+            const imp = to.imports.find((i) => i.id === exp.id);
+            if (!imp || imp.price <= exp.price) continue;
+            const route = {
+                from: fromId,
+                to: toId,
+                good: exp.id,
+                path,
+                buyPrice: exp.price,
+                sellPrice: imp.price,
+                profit: imp.price - exp.price,
+            };
+            if (this.marketPressure) route.effectiveProfit = this.marketPressure.margin(route);
+            const score = netPerTrip(route, vehicle) * tripProgress(path, vehicle.speed);
+            if (!best || score > best.score) best = { ...route, score };
+        }
+        return best;
+    }
+
     evaluateAndBuyInfrastructure(aiPlayer) {
         const { depotCost, warehouseCost, aiFleetReserve } = BALANCE;
 
@@ -122,33 +240,50 @@ export class AICompetitorManager {
         // The tier choice is the same rule the sim uses, with the fleet reserve held back.
         const candidateRoute = this.tierCandidateRoute(aiPlayer);
         if (aiPlayer.vehicles.length === 0) {
-            const tier = pickTier(aiPlayer.credits, aiFleetReserve, candidateRoute);
+            const tier = this.pickStrategyTier(aiPlayer, candidateRoute);
             if (tier) this.buyVehicle(aiPlayer, tier.id);
         }
 
         // Two depots are needed before any route can exist, and they must actually
         // trade with each other: the old "top 10 systems" choice left AIs stranded.
+        // Beyond that, both rivals expand up to BALANCE.aiMaxDepots, but only
+        // when they have a freighter per depot to work the new hub.
         const depotIds = this.getDepotSystemIds(aiPlayer);
         const vehicle = aiPlayer.vehicles[0];
-        if (depotIds.length < 2 && aiPlayer.credits >= aiFleetReserve + depotCost) {
-            const ranked = this.findProfitableSystems();
-            const offset = aiPlayer.id % Math.max(ranked.length, 1);
-            const ordered = ranked.slice(offset).concat(ranked.slice(0, offset));
-            const first =
-                depotIds.length === 0
-                    ? ordered.find((id) => this.findRoutePartner(id, vehicle))
-                    : null;
-            const partner =
-                depotIds.length === 1 ? this.findRoutePartner(depotIds[0], vehicle) : null;
-            const next = first ?? partner?.id;
-            if (next !== undefined && next !== null && !aiPlayer.depots[next]) {
-                aiPlayer.depots[next] = 1;
-                aiPlayer.credits -= depotCost;
+        if (
+            depotIds.length < BALANCE.aiMaxDepots &&
+            aiPlayer.credits >= aiFleetReserve + depotCost
+        ) {
+            if (depotIds.length < 2) {
+                const ranked = this.findProfitableSystems();
+                const offset = aiPlayer.id % Math.max(ranked.length, 1);
+                const ordered = ranked.slice(offset).concat(ranked.slice(0, offset));
+                const first =
+                    depotIds.length === 0
+                        ? ordered.find((id) => this.findRoutePartner(id, vehicle))
+                        : null;
+                const partner =
+                    depotIds.length === 1 ? this.findRoutePartner(depotIds[0], vehicle) : null;
+                const next = first ?? partner?.id;
+                if (next !== undefined && next !== null && !aiPlayer.depots[next]) {
+                    aiPlayer.depots[next] = 1;
+                    aiPlayer.credits -= depotCost;
+                }
+            } else if (aiPlayer.vehicles.length >= depotIds.length) {
+                const [next] = this.expansionCandidates(aiPlayer, depotIds);
+                if (next && !aiPlayer.depots[next.id]) {
+                    aiPlayer.depots[next.id] = 1;
+                    aiPlayer.credits -= depotCost;
+                    this.queueAlert(
+                        aiPlayer,
+                        `${aiPlayer.name} opened a ${aiStrategyLabel(aiPlayer.strategy)} hub at ${this.systemName(next.id)} (${depotIds.length + 1} depots).`
+                    );
+                }
             }
         }
 
         // Once routes are running, grow the fleet from surplus cash.
-        const growth = pickTier(aiPlayer.credits, aiFleetReserve, candidateRoute);
+        const growth = this.pickStrategyTier(aiPlayer, candidateRoute);
         if (growth && this.random.next() < aiPlayer.aggression) {
             this.buyVehicle(aiPlayer, growth.id);
         }
@@ -199,11 +334,38 @@ export class AICompetitorManager {
             };
             aiPlayer.routes.push(newRoute);
             vehicle.assignedRoute = newRoute.id;
+            if (this.playerLaneScores().has(laneKey(route.from, route.to, route.good))) {
+                this.queueAlert(
+                    aiPlayer,
+                    `${aiPlayer.name} is now contesting your ${this.systemName(route.from)} → ${this.systemName(route.to)} trade lane.`
+                );
+            }
             if (this.marketPressure) {
                 newRoute.effectiveProfit = this.marketPressure.margin(newRoute);
                 this.marketPressure.refresh();
             }
         }
+    }
+
+    systemName(systemId) {
+        return this.starSystemManager.getSystem(systemId)?.name ?? `system ${systemId}`;
+    }
+
+    // Alerts are observational: the sim never drains them, while the browser
+    // game drains them into info toasts on each day advance.
+    queueAlert(aiPlayer, message, day = this.gameState?.day ?? 0) {
+        const interval = BALANCE.aiAlertIntervalDays;
+        const last = aiPlayer.lastAlertDay;
+        if (Number.isFinite(last) && day - last < interval) return false;
+        aiPlayer.lastAlertDay = day;
+        this.alerts.push(message);
+        return true;
+    }
+
+    drainAlerts() {
+        const pending = this.alerts;
+        this.alerts = [];
+        return pending;
     }
 
     // The player's active routes are visible on the map. Rivals use their

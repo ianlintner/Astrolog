@@ -354,6 +354,32 @@ export function playCharter(seed, policy, charterId = 'standard') {
             (sum, ai) => sum + ai.routes.filter((r) => r.active).length,
             0
         ),
+        // Both rivals must expand independently: the minimum across companies,
+        // not the pooled depot count, is what proves that.
+        rivalDepotsByCompany: Object.fromEntries(
+            world.aiCompetitorManager.aiPlayers.map((ai) => [
+                ai.name,
+                world.aiCompetitorManager.getAIDepotCount(ai),
+            ])
+        ),
+        minRivalDepots: world.aiCompetitorManager.aiPlayers.length
+            ? Math.min(
+                  ...world.aiCompetitorManager.aiPlayers.map((ai) =>
+                      world.aiCompetitorManager.getAIDepotCount(ai)
+                  )
+              )
+            : 0,
+        maxRivalDepots: world.aiCompetitorManager.aiPlayers.length
+            ? Math.max(
+                  ...world.aiCompetitorManager.aiPlayers.map((ai) =>
+                      world.aiCompetitorManager.getAIDepotCount(ai)
+                  )
+              )
+            : 0,
+        rivalIdleVehicles: world.aiCompetitorManager.aiPlayers.reduce(
+            (sum, ai) => sum + ai.vehicles.filter((v) => v.assignedRoute === null).length,
+            0
+        ),
         eventsResolved: world.eventManager.resolvedCount,
         tierMix: {
             player: tierMix(world.vehicleManager.vehicles),
@@ -395,6 +421,9 @@ export function summarize(runs) {
         medianFinalCredits: median(runs.map((r) => r.credits)),
         bankruptcies: runs.filter((r) => r.bankrupt).length,
         medianRivalRoutes: median(runs.map((r) => r.rivalRoutes)),
+        medianMinRivalDepots: median(runs.map((r) => r.minRivalDepots ?? 0)),
+        medianMaxRivalDepots: median(runs.map((r) => r.maxRivalDepots ?? 0)),
+        medianRivalIdleVehicles: median(runs.map((r) => r.rivalIdleVehicles ?? 0)),
         medianEventsResolved: median(runs.map((r) => r.eventsResolved ?? 0)),
         minEventsResolved: runs.length ? Math.min(...runs.map((r) => r.eventsResolved ?? 0)) : 0,
         tierMix: { player: sumTierMix(runs, 'player'), rivals: sumTierMix(runs, 'rivals') },
@@ -445,6 +474,10 @@ export function simulate({
 // report from the default run checks standard with CHECK_BANDS and express with
 // EXPRESS_BANDS, plus the cross-charter "harder but not impossible" comparison.
 export const MIN_EVENTS = Object.freeze({ standard: 3, express: 2 });
+
+// Both rivals must grow past their old two-depot cap. Min (not sum) across
+// companies is the only number that proves neither rival stayed stranded.
+export const MIN_MEDIAN_RIVAL_DEPOTS = 3;
 
 // Every policy in a report must resolve the minimum median number of
 // dispatches for its charter (Standard 3, Express 2).
@@ -512,6 +545,11 @@ export function checkReport(report, bands = CHECK_BANDS, expressBands = EXPRESS_
                 `median greedy run is bankrupt (${greedy.bankruptcies}/${greedy.seeds} bankruptcies, median final ${greedy.medianFinalCredits} cr)`
             );
         }
+        if ((greedy.medianMinRivalDepots ?? 0) < MIN_MEDIAN_RIVAL_DEPOTS) {
+            failures.push(
+                `greedy rivals expand to median min ${greedy.medianMinRivalDepots ?? 0} depots, need >= ${MIN_MEDIAN_RIVAL_DEPOTS} for both companies`
+            );
+        }
     }
     return failures;
 }
@@ -569,6 +607,8 @@ function formatTable(report) {
             'median final cr',
             'bankruptcies',
             'rival routes',
+            'rival depots (min/median-max)',
+            'idle rival trucks',
             'events',
         ],
         ...Object.entries(report.policies).map(([name, s]) => [
@@ -578,6 +618,8 @@ function formatTable(report) {
             String(s.medianFinalCredits),
             String(s.bankruptcies),
             String(s.medianRivalRoutes),
+            `${s.medianMinRivalDepots ?? 0}/${s.medianMaxRivalDepots ?? 0}`,
+            String(s.medianRivalIdleVehicles ?? 0),
             String(s.medianEventsResolved ?? 0),
         ]),
     ];

@@ -71,6 +71,13 @@ export const BALANCE = Object.freeze({
     aiPlayerLaneBias: 0.5,
     portSlotCost: 30000,
 
+    // Reactive rivals: a rival expands up to this many depots, keeping one
+    // free freighter's worth of cash in reserve before each purchase. The two
+    // strategies prefer different tiers and different kinds of new system.
+    aiMaxDepots: 6,
+    aiAlertIntervalDays: 10,
+    aiFrontierSpeedWeight: 0.02,
+
     // Charter aliases: the standard charter keeps today's values exactly.
     // Prefer the active definition (charter.definition) in new code.
     charterTarget: CHARTERS.standard.target,

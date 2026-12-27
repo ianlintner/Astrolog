@@ -124,8 +124,8 @@ export function setupInitialPlayerState({
 export function startNewWorld(world) {
     const { aiCompetitorManager, starSystemManager } = world;
     world.eventManager?.reset(world.random?.seed ?? 42);
-    aiCompetitorManager.createAIPlayer('StarCorp Industries', 'medium');
-    aiCompetitorManager.createAIPlayer('Galactic Express', 'easy');
+    aiCompetitorManager.createAIPlayer('StarCorp Industries', 'medium', 'hub-contest');
+    aiCompetitorManager.createAIPlayer('Galactic Express', 'easy', 'scout-blitz');
 
     starSystemManager.generateStarSystems();
     starSystemManager.generateHyperLanes();
