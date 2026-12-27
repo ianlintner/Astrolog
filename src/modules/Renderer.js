@@ -24,6 +24,13 @@ import {
 const BACKDROP_COLOR = '#05070d';
 const NEBULA_OPACITY = 0.7;
 
+// Instruction hints (AS-LIVING:4). The wide sentence only fits when the HUD
+// control row leaves room; the short forms are the contract on touch frames
+// (`Pan · Pinch · Tap`) and narrow desktop frames (`Pan · Zoom · Click`).
+const WIDE_HINT = 'Drag to pan | Scroll to zoom | Click systems to select';
+const SHORT_HINT = 'Pan · Zoom · Click';
+const TOUCH_HINT = 'Pan · Pinch · Tap';
+
 export class Renderer {
     constructor(
         canvas,
@@ -1129,33 +1136,65 @@ export class Renderer {
 
     // Shared with the E2E layout test so it asserts the actually drawn rect
     // rather than recomputing a hard-coded string.
+    //
+    // The box must never run under the fixed HUD controls: `#map-controls` is
+    // `position: fixed`, so its measured left edge (converted into canvas
+    // space) is what actually bounds the hint, not a guessed width. The long
+    // phrase is only used when it fits with CLEARANCE px of air before the
+    // row; otherwise the short phrase is used, and when even that cannot fit
+    // the hint is dropped rather than drawn clipped or overflowing.
     instructionHintBox(ctx = this.ctx) {
         ctx.font = '12px "Courier New", monospace';
-        const hint = this.touchMode
-            ? 'Pan · Pinch · Tap star'
-            : 'Drag to pan | Scroll to zoom | Click systems to select';
-        const touchHint = 'Drag to pan | Pinch to zoom | Tap a system';
-        const usedHint =
-            this.touchMode && ctx.measureText(touchHint).width + 20 > this.logicalWidth - 160
-                ? hint
-                : this.touchMode
-                  ? touchHint
-                  : hint;
-        const width = Math.min(ctx.measureText(usedHint).width + 16, this.logicalWidth - 160);
-        return { left: 6, top: 6, right: 6 + width, bottom: 30, text: usedHint };
+        // The short label is the contract's narrow-desktop/phone copy. A phone
+        // always gets TOUCH_HINT; a narrow desktop gets SHORT_HINT. Wider
+        // frames try the full sentence first and fall back to SHORT_HINT.
+        const narrow = this.touchMode || this.logicalWidth < 620;
+        const short = this.touchMode ? TOUCH_HINT : SHORT_HINT;
+
+        // The fixed HUD row is the real bound: measure its painted left edge in
+        // canvas space rather than guessing a width, and fall back to a
+        // conservative CSS approximation when there is no DOM (unit tests).
+        let controlsLeft = null;
+        if (typeof document !== 'undefined') {
+            const col = document.getElementById('map-controls');
+            const rect = col?.getBoundingClientRect?.();
+            const canvasRect = this.canvas?.getBoundingClientRect?.();
+            if (rect && canvasRect && rect.width > 0) controlsLeft = rect.left - canvasRect.left;
+        }
+        if (controlsLeft === null) {
+            controlsLeft = this.touchMode ? this.logicalWidth - 140 : 240;
+        }
+
+        const candidates = narrow ? [short] : [WIDE_HINT, SHORT_HINT];
+
+        // 1) Prefer the requested label if it leaves >= 50px of air before the
+        //    row. The plate is measured with the same font the hint paints in.
+        const clearance = 50;
+        const rightEdge = Math.max(10, controlsLeft - clearance);
+        // Text starts at x=10 and the plate has 6px left + 10px right margin.
+        const plateWidth = (label) => ctx.measureText(label).width + 16;
+        let text = '';
+        let width = 0;
+        for (const candidate of candidates) {
+            const needed = plateWidth(candidate);
+            if (needed <= rightEdge - 6) {
+                text = candidate;
+                width = needed;
+                break;
+            }
+        }
+        return { left: 6, top: 6, right: 6 + width, bottom: 30, text };
     }
 
     renderInstructions(ctx) {
-        // Keep both full phrases in source; on a phone the short pill is used
-        // so the hint never runs under the mute/help buttons at 390 px.
         const box = this.instructionHintBox(ctx);
+        if (!box.text) return;
         ctx.fillStyle = 'rgba(3,8,12,0.62)';
         ctx.fillRect(box.left, box.top, box.right - box.left, box.bottom - box.top);
         ctx.fillStyle = '#9fe6b0';
         ctx.textAlign = 'left';
         ctx.fillText(box.text, 10, 22);
     }
-
     // Nearest star within a screen-space-equivalent radius (CSS px / zoom).
     findSystemAtPosition(worldX, worldY, hitRadius) {
         const radius = hitRadius ?? 14 / Math.max(0.3, this.camera.zoom);

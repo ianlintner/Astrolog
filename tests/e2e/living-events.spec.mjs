@@ -248,7 +248,7 @@ test('AS-LIVING: dispatch modal owns focus and makes the background inert', asyn
     ).toBe('A');
     expect(
         await page.evaluate(() =>
-            ['game-container', 'help-button', 'btn-mute'].every((id) =>
+            ['game-container', 'map-controls', 'help-button', 'btn-mute', 'btn-music'].every((id) =>
                 document.getElementById(id).hasAttribute('inert')
             )
         )
@@ -265,6 +265,13 @@ test('AS-LIVING: dispatch modal owns focus and makes the background inert', asyn
     await expect(page.locator('#event-modal')).toBeHidden();
     expect(
         await page.evaluate(() => document.getElementById('game-container').hasAttribute('inert'))
+    ).toBe(false);
+    expect(
+        await page.evaluate(() =>
+            ['map-controls', 'btn-music'].some((id) =>
+                document.getElementById(id).hasAttribute('inert')
+            )
+        )
     ).toBe(false);
 });
 

@@ -106,19 +106,30 @@
             </div>
         </div>
 
-        <!-- Sound toggle (AS-FEEL:3) -->
-        <button
-            id="btn-mute"
-            type="button"
-            aria-pressed="false"
-            aria-label="Mute sound"
-            title="Mute sound"
-        >
-            [SND]
-        </button>
+        <!-- Sound and music toggles (AS-FEEL:3 / AS-LIVING:4) -->
+        <div id="map-controls">
+            <button
+                id="btn-music"
+                type="button"
+                aria-pressed="false"
+                aria-label="Mute music"
+                title="Mute music"
+            >
+                [MUS]
+            </button>
+            <button
+                id="btn-mute"
+                type="button"
+                aria-pressed="false"
+                aria-label="Mute sound"
+                title="Mute sound"
+            >
+                [SND]
+            </button>
 
-        <!-- Help Button -->
-        <button id="help-button" type="button">? Help</button>
+            <!-- Help Button -->
+            <button id="help-button" type="button">? Help</button>
+        </div>
 
         <div id="game-container">
             <div id="canvas-container">

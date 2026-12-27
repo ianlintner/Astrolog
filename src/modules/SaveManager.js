@@ -382,5 +382,6 @@ export class SaveManager {
         // Queued notices belong to the old world and must not surface after a
         // load. A contest still waiting for its turn is kept on its route.
         aiCompetitorManager.alerts = [];
+        aiCompetitorManager.alertKinds = [];
     }
 }

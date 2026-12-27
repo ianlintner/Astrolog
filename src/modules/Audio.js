@@ -77,6 +77,22 @@ export const SFX_RECIPES = {
         duration: 0.12,
         layers: [{ type: 'triangle', from: 175, to: 140, duration: 0.14, delay: 0.2 }],
     },
+    // AS-LIVING:4 - crisp two-note alert when Galactic Dispatch opens.
+    dispatch: {
+        type: 'sine',
+        from: 880,
+        to: 1320,
+        duration: 0.14,
+        layers: [{ type: 'sine', from: 1174, to: 1760, duration: 0.16, delay: 0.1 }],
+    },
+    // AS-LIVING:4 - low-mid tension cue when a rival contests a lane.
+    rival: {
+        type: 'triangle',
+        from: 196,
+        to: 146,
+        duration: 0.28,
+        layers: [{ type: 'sine', from: 98, to: 73, duration: 0.3, delay: 0.06 }],
+    },
 };
 
 const MASTER_GAIN = 0.15;
@@ -100,6 +116,29 @@ export function createAudio({ storage } = {}) {
     let ctx = null;
     let master = null;
     let unlocked = false;
+    const subscribers = new Set();
+
+    function notify() {
+        for (const fn of [...subscribers]) {
+            try {
+                fn();
+            } catch {
+                // A broken subscriber must never break audio controls.
+            }
+        }
+    }
+
+    // Suspending the shared master gain, not just skipping new tones: a note
+    // that is already scheduled keeps sounding through its gain envelope, so
+    // [SND] must pull the master down for live audio to stop immediately.
+    function applyMasterGain() {
+        if (!master) return;
+        try {
+            master.gain.value = muted ? 0 : MASTER_GAIN;
+        } catch {
+            // A closed context has nothing left to silence.
+        }
+    }
 
     function tone(recipe, delay = 0) {
         const start = ctx.currentTime + delay;
@@ -121,6 +160,28 @@ export function createAudio({ storage } = {}) {
     }
 
     return {
+        // The one lazily-created context; null until the first user gesture.
+        getContext() {
+            return ctx;
+        },
+        onStateChange(fn) {
+            if (typeof fn !== 'function') return () => {};
+            subscribers.add(fn);
+            return () => subscribers.delete(fn);
+        },
+        // True while the shared context is producing sound. AmbientMusic uses
+        // this instead of reading `ctx.state` directly: a context can be
+        // created inside a gesture that has not resumed it yet, and it must
+        // never start timers or voices while it is not actually running.
+        isRunning() {
+            return unlocked && !!ctx && !muted && ctx.state === 'running';
+        },
+        // The context exists and is un-paused, whether or not [SND] silences
+        // it. Used to retire the one-shot unlock listeners once a gesture
+        // actually granted activation (a muted first gesture still counts).
+        isContextRunning() {
+            return unlocked && !!ctx && ctx.state === 'running';
+        },
         unlock() {
             try {
                 if (!unlocked) {
@@ -128,11 +189,13 @@ export function createAudio({ storage } = {}) {
                     if (!Ctor) return;
                     ctx = new Ctor();
                     master = ctx.createGain();
-                    master.gain.value = MASTER_GAIN;
+                    master.gain.value = muted ? 0 : MASTER_GAIN;
                     master.connect(ctx.destination);
                     unlocked = true;
                 }
                 if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+                applyMasterGain();
+                notify();
             } catch {
                 ctx = null;
                 master = null;
@@ -150,9 +213,22 @@ export function createAudio({ storage } = {}) {
                 // Restricted headless environments must never emit errors.
             }
         },
+        // The frozen contract says subscribers are notified on every
+        // setMuted()/toggleMute(), not only when the value flips: a caller
+        // that re-asserts the persisted state still gets the state change
+        // event it subscribed to. Writing/ramping is skipped when unchanged.
         setMuted(value) {
-            muted = !!value;
-            writeMuted(store, muted);
+            const next = !!value;
+            if (next !== muted) {
+                muted = next;
+                writeMuted(store, muted);
+                applyMasterGain();
+            }
+            notify();
+        },
+        toggleMute() {
+            this.setMuted(!muted);
+            return muted;
         },
         isMuted() {
             return muted;

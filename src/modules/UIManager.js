@@ -66,6 +66,19 @@ export class UIManager {
         this.onEventChoice = onChoice;
         this.setupEventModal();
         this.renderEventModal();
+        // A dispatch restored from a save renders right here, during boot and
+        // before any user gesture could unlock audio. Replay the open-edge
+        // listener for that already-open modal so the chime still fires once
+        // the listener exists (it is dropped by the audio layer until unlock).
+        if (this.eventWasOpen && this.onDispatchOpen) this.onDispatchOpen();
+    }
+
+    // One listener for the modal's open edge: a freshly triggered dispatch and
+    // one restored from a save both open through renderEventModal, so this is
+    // the only hook that catches both (the restored case renders during
+    // setEventManager, before any caller could observe it).
+    setDispatchOpenListener(fn) {
+        this.onDispatchOpen = typeof fn === 'function' ? fn : null;
     }
 
     isEventModalOpen() {
@@ -104,10 +117,19 @@ export class UIManager {
     }
 
     // Everything behind the dispatch dialog is inert while it is open: the
-    // game container and the fixed Help/Mute buttons cannot be focused,
-    // clicked or tabbed to. #event-modal sits above them (z-index).
+    // game container and the fixed #map-controls row (including its Help,
+    // Mute and Music buttons) cannot be focused, clicked or tabbed to.
+    // The individual button ids stay in the list for backwards compatibility
+    // with callers that hold direct references to them.
     setBackgroundInert(open) {
-        const background = ['game-container', 'help-button', 'btn-mute', 'toasts'];
+        const background = [
+            'game-container',
+            'map-controls',
+            'help-button',
+            'btn-mute',
+            'btn-music',
+            'toasts',
+        ];
         for (const id of background) {
             const element = document.getElementById(id);
             if (!element) continue;
@@ -175,6 +197,9 @@ export class UIManager {
         if (!wasOpen) {
             const first = container.querySelector('[data-event-choice]:not([disabled])');
             first?.focus?.({ preventScroll: true });
+            // A dispatch is now on screen: a new one or a restored one both
+            // land here, exactly once per open edge.
+            this.onDispatchOpen?.();
         }
         this.eventWasOpen = true;
     }
