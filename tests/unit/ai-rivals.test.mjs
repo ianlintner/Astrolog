@@ -175,6 +175,8 @@ test('v7 saves with and without strategy/lastAlertDay restore cleanly', () => {
     // A current alert queued after the saved day must survive restore; the
     // gate uses the persisted day, not a fresh null sentinel.
     manager.queueAlert(starCorp, 'current', 52);
+    // game.js sets gameState.day to the saved day before restoring rivals.
+    manager.gameState.day = 42;
     saveManager.restoreAIPlayers(manager, serialized);
     assert.deepEqual(manager.drainAlerts(), [], 'loading a save drops pending alerts');
     assert.equal(manager.aiPlayers[0].strategy, 'hub-contest');
@@ -232,6 +234,59 @@ test('expansion checks both directions and never uses player dispatch modifiers'
     assert.equal(called, false, 'rivals must never use the player-only margin helper');
 });
 
+test('an inbound-only system is ranked for expansion and an import-only depot still grows', () => {
+    // Search the generated map for a system whose only viable lane to the
+    // rival's depot runs INBOUND (new system → depot). That is exactly the
+    // shape the old gate dropped.
+    const manager = bareManager();
+    const ai = manager.getAllAIPlayers()[0];
+    ai.credits = 5_000_000;
+    const vehicle = manager.cheapestTier();
+    // Pick an import-only first depot: it buys from its partner but exports
+    // nothing back, so its only lane is inbound.
+    let importOnly = null;
+    outer: for (const a of manager.starSystemManager.starSystems) {
+        for (const b of manager.starSystemManager.starSystems) {
+            if (a.id === b.id) continue;
+            const out = manager.routeCandidates(a.id, b.id, vehicle, ai, { allowUnowned: true });
+            const inb = manager.routeCandidates(b.id, a.id, vehicle, ai, { allowUnowned: true });
+            if (out.length === 0 && inb.length > 0) {
+                importOnly = { id: a.id, partner: b.id };
+                break outer;
+            }
+        }
+    }
+    assert.ok(importOnly, 'fixture needs an import-only system');
+
+    // Force this system as the rival's first depot and its partner as the
+    // second. The import-only system must still appear in expansionCandidates.
+    ai.depots = { [importOnly.partner]: 1 };
+    const inbound = manager
+        .expansionCandidates(ai, [importOnly.partner])
+        .find((c) => c.id === importOnly.id);
+    assert.ok(inbound, 'a system with only an inbound lane must be ranked for expansion');
+    // The lane runs from the depot (partner) into the new system (which only
+    // buys), proving the opposite direction from the depot is priced too.
+    const endpoints = [inbound.route.from, inbound.route.to].sort((x, y) => x - y);
+    assert.deepEqual(
+        endpoints,
+        [importOnly.id, importOnly.partner].sort((x, y) => x - y),
+        'the inbound lane must join the new system and the owned depot'
+    );
+
+    // And an import-only first depot must still get its second depot on the
+    // next turn (the check both directions fix), not sit stranded at one.
+    const manager2 = bareManager();
+    const ai2 = manager2.getAllAIPlayers()[0];
+    ai2.credits = 5_000_000;
+    ai2.depots = { [importOnly.id]: 1 };
+    for (let turn = 0; turn < 3; turn++) manager2.processAITurn(ai2);
+    assert.ok(
+        manager2.getDepotSystemIds(ai2).length >= 2,
+        'an import-only first depot must still acquire a second depot'
+    );
+});
+
 test('hub and frontier strategies prefer different systems under equal profit', () => {
     const manager = bareManager();
     const [hub, frontier] = manager.getAllAIPlayers();
@@ -277,9 +332,17 @@ test('save restore validates strategy keys and alert days', () => {
     saveManager.restoreAIPlayers(restored, corrupt);
     assert.equal(restored.aiPlayers[0].strategy, 'hub-contest');
     assert.equal(restored.aiPlayers[0].lastAlertDay, null);
+    // A future alert day would suppress every later notice: it is rejected
+    // when the current day is known, and accepted only while it is not.
     const future = source.map((a) => ({ ...a, lastAlertDay: 1000000 }));
     saveManager.restoreAIPlayers(restored, future);
-    assert.equal(normalizeAlertDay(1000000), 1000000, 'finite future days stay valid');
+    assert.equal(restored.aiPlayers[0].lastAlertDay, 1000000);
+    const withDay = { aiPlayers: [], gameState: { day: 42 } };
+    saveManager.restoreAIPlayers(withDay, future);
+    assert.equal(withDay.aiPlayers[0].lastAlertDay, null, 'future alert days are rejected');
+    assert.equal(normalizeAlertDay(1000000, 42), null, 'a day past now is not a valid alert day');
+    assert.equal(normalizeAlertDay(42, 42), 42, 'today still counts as a valid alert day');
+    assert.equal(normalizeAlertDay('12', 42), 12, 'numeric strings still normalise');
     assert.equal(normalizeAIStrategy('toString', 'easy'), 'scout-blitz');
     assert.equal(normalizeAlertDay({ nested: 1 }), null);
 });

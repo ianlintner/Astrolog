@@ -334,6 +334,11 @@ export class SaveManager {
      * @param {Array} savedAIPlayers - Saved AI players data
      */
     restoreAIPlayers(aiCompetitorManager, savedAIPlayers) {
+        // A future alert day would silently suppress every later notice, so a
+        // restored day is validated against the current day when known.
+        const nowDay = Number.isFinite(aiCompetitorManager?.gameState?.day)
+            ? aiCompetitorManager.gameState.day
+            : null;
         aiCompetitorManager.aiPlayers = savedAIPlayers.map((ai) => ({
             id: ai.id,
             name: ai.name,
@@ -343,7 +348,7 @@ export class SaveManager {
             credits: ai.credits,
             aggression: ai.aggression,
             efficiency: ai.efficiency,
-            lastAlertDay: normalizeAlertDay(ai.lastAlertDay),
+            lastAlertDay: normalizeAlertDay(ai.lastAlertDay, nowDay),
             depots: { ...ai.depots },
             warehouses: { ...ai.warehouses },
             vehicles: ai.vehicles.map((v) => ({

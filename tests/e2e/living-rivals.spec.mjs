@@ -84,49 +84,58 @@ test('AS-LIVING: two rivals expand, contest lanes and report their strategies by
     // Every purchased rival freighter is working a route, not sitting idle.
     expect(state.idle).toBe(0);
 
-    // Prove the contest end to end at mid-game: give the player a lane that a
-    // rival is about to take, let the rival assign it, then advance a day and
-    // verify the throttled alert reaches an info toast. The route choice is
-    // pinned only so the assertion is deterministic across seeds.
+    // Prove the contest end to end at mid-game: find a lane the rival could
+    // naturally choose, mirror it as a player trade route, then let the
+    // rival's own assignment pick it without pinning findBestRoute, and
+    // verify the throttled alert reaches an info toast.
     const contest = await page.evaluate(() => {
         const game = window.__astrolog;
         const manager = game.aiCompetitorManager;
         const ai = manager.getAllAIPlayers()[0];
-        const target = ai.routes.find((route) => route.active && route.path?.length > 1);
-        if (!target) return null;
+        const ship = ai.vehicles.find((v) => v.assignedRoute) ?? ai.vehicles[0];
+        if (!ship) return null;
+        // Free this one rival ship, then ask the rival's own decision path
+        // which lane it would pick next — no monkey-patching.
+        const oldRouteId = ship.assignedRoute;
+        ai.routes = ai.routes.filter((route) => route.id !== oldRouteId);
+        ship.assignedRoute = null;
+        const pick = manager.findBestRoute(ai, manager.getDepotSystemIds(ai), ship, {
+            excludeVehicleId: ship.id,
+        });
+        if (!pick) return null;
+        // The player is already trading that lane, so the rival's own choice
+        // is a contest; record it on a free player vehicle.
         const playerVehicle = game.vehicleManager.createVehicle();
-        playerVehicle.assignedRoute = `e2e_player_${target.id}`;
-        // Start from a clean alert gate so the contest is always observable.
-        ai.lastAlertDay = null;
+        const playerRouteId = `e2e_player_${pick.good}`;
+        playerVehicle.assignedRoute = playerRouteId;
         game.routeManager.routes.push({
             vehicleId: playerVehicle.id,
-            id: `e2e_player_${target.id}`,
-            from: target.from,
-            to: target.to,
-            good: target.good,
-            path: target.path,
-            profit: target.profit,
-            buyPrice: target.buyPrice,
-            sellPrice: target.sellPrice,
+            id: playerRouteId,
+            from: pick.from,
+            to: pick.to,
+            good: pick.good,
+            path: pick.path,
+            profit: pick.profit,
+            buyPrice: pick.buyPrice,
+            sellPrice: pick.sellPrice,
             active: true,
             owner: 'player',
         });
-        const vehicle = ai.vehicles.find((v) => v.assignedRoute);
-        vehicle.assignedRoute = null;
-        ai.routes = ai.routes.filter((route) => route !== target);
-        const realFind = manager.findBestRoute;
-        manager.findBestRoute = () => target;
+        ai.lastAlertDay = null;
         manager.evaluateAndCreateRoutes(ai);
-        manager.findBestRoute = realFind;
+        const chosen = ai.routes.find((route) => route.vehicleId === ship.id);
         document.getElementById('toasts')?.replaceChildren();
         game.advanceDay();
         return {
+            pick: `${pick.from}>${pick.to}:${pick.good}`,
+            chosen: chosen ? `${chosen.from}>${chosen.to}:${chosen.good}` : null,
             toasts: [...document.querySelectorAll('#toasts .toast-info')].map(
                 (node) => node.textContent
             ),
         };
     });
     expect(contest, 'a live rival lane is needed for the contest check').not.toBeNull();
+    expect(contest.chosen, 'the rival must have assigned its own free ship').toBe(contest.pick);
     expect(contest.toasts.some((message) => message.includes('contesting'))).toBe(true);
 
     // Keep the sidebar compact for the visual record: collapse the player's
