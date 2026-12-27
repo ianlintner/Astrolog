@@ -84,6 +84,51 @@ test('AS-LIVING: two rivals expand, contest lanes and report their strategies by
     // Every purchased rival freighter is working a route, not sitting idle.
     expect(state.idle).toBe(0);
 
+    // Prove the contest end to end at mid-game: give the player a lane that a
+    // rival is about to take, let the rival assign it, then advance a day and
+    // verify the throttled alert reaches an info toast. The route choice is
+    // pinned only so the assertion is deterministic across seeds.
+    const contest = await page.evaluate(() => {
+        const game = window.__astrolog;
+        const manager = game.aiCompetitorManager;
+        const ai = manager.getAllAIPlayers()[0];
+        const target = ai.routes.find((route) => route.active && route.path?.length > 1);
+        if (!target) return null;
+        const playerVehicle = game.vehicleManager.createVehicle();
+        playerVehicle.assignedRoute = `e2e_player_${target.id}`;
+        // Start from a clean alert gate so the contest is always observable.
+        ai.lastAlertDay = null;
+        game.routeManager.routes.push({
+            vehicleId: playerVehicle.id,
+            id: `e2e_player_${target.id}`,
+            from: target.from,
+            to: target.to,
+            good: target.good,
+            path: target.path,
+            profit: target.profit,
+            buyPrice: target.buyPrice,
+            sellPrice: target.sellPrice,
+            active: true,
+            owner: 'player',
+        });
+        const vehicle = ai.vehicles.find((v) => v.assignedRoute);
+        vehicle.assignedRoute = null;
+        ai.routes = ai.routes.filter((route) => route !== target);
+        const realFind = manager.findBestRoute;
+        manager.findBestRoute = () => target;
+        manager.evaluateAndCreateRoutes(ai);
+        manager.findBestRoute = realFind;
+        document.getElementById('toasts')?.replaceChildren();
+        game.advanceDay();
+        return {
+            toasts: [...document.querySelectorAll('#toasts .toast-info')].map(
+                (node) => node.textContent
+            ),
+        };
+    });
+    expect(contest, 'a live rival lane is needed for the contest check').not.toBeNull();
+    expect(contest.toasts.some((message) => message.includes('contesting'))).toBe(true);
+
     // Keep the sidebar compact for the visual record: collapse the player's
     // own detail sections and let Rival Intelligence own the panel.
     await page.evaluate(() => {

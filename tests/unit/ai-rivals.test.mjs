@@ -5,6 +5,8 @@ import {
     AICompetitorManager,
     aiStrategyLabel,
     defaultAIStrategy,
+    normalizeAIStrategy,
+    normalizeAlertDay,
 } from '../../src/modules/AICompetitor.js';
 import { BALANCE } from '../../src/modules/balance.js';
 import { SaveManager, SAVE_VERSION } from '../../src/modules/SaveManager.js';
@@ -170,7 +172,9 @@ test('v7 saves with and without strategy/lastAlertDay restore cleanly', () => {
     assert.equal(serialized[1].strategy, 'scout-blitz');
 
     const restored = { aiPlayers: [] };
-    manager.queueAlert(starCorp, 'stale', 12);
+    // A current alert queued after the saved day must survive restore; the
+    // gate uses the persisted day, not a fresh null sentinel.
+    manager.queueAlert(starCorp, 'current', 52);
     saveManager.restoreAIPlayers(manager, serialized);
     assert.deepEqual(manager.drainAlerts(), [], 'loading a save drops pending alerts');
     assert.equal(manager.aiPlayers[0].strategy, 'hub-contest');
@@ -185,4 +189,97 @@ test('v7 saves with and without strategy/lastAlertDay restore cleanly', () => {
     assert.equal(restored.aiPlayers[1].strategy, 'scout-blitz');
     assert.equal(restored.aiPlayers[1].lastAlertDay, null);
     assert.equal(SAVE_VERSION, 7);
+});
+
+test('shared viability gates reject loss-making lanes in bootstrap and expansion', () => {
+    const manager = bareManager();
+    const ai = manager.getAllAIPlayers()[0];
+    for (let turn = 0; turn < 6; turn++) manager.processAITurn(ai);
+    const vehicle = manager.expansionVehicle(ai);
+    const [depot] = manager.getDepotSystemIds(ai);
+    const realMargin = manager.marketPressure.factor;
+    // A crush event multiplier that makes every lane a loss must stop both
+    // call sites, not just assignment.
+    manager.marketPressure.factor = () => 0;
+    assert.equal(manager.findRoutePartner(depot, vehicle, ai), null);
+    assert.deepEqual(manager.expansionCandidates(ai, manager.getDepotSystemIds(ai)), []);
+    manager.marketPressure.factor = realMargin;
+});
+
+test('expansion checks both directions and never uses player dispatch modifiers', () => {
+    const manager = bareManager();
+    const ai = manager.getAllAIPlayers()[0];
+    for (let turn = 0; turn < 6; turn++) manager.processAITurn(ai);
+    const depot = manager.getDepotSystemIds(ai)[0];
+    const vehicle = manager.expansionVehicle(ai);
+    // An owned depot exports to, and imports from, a nearby system. Both
+    // directions must be priced with the raw market margin.
+    const reverse = manager.routeCandidates(depot, 19, vehicle, ai, { allowUnowned: true });
+    const forward = manager.routeCandidates(19, depot, vehicle, ai, { allowUnowned: true });
+    assert.ok(reverse.length || forward.length, 'fixture needs at least one viable direction');
+    for (const { route } of [...reverse, ...forward]) {
+        assert.equal(route.effectiveProfit, route.profit);
+        assert.ok(route.profit > 0);
+    }
+    const realMargin = manager.marketPressure.margin;
+    let called = false;
+    manager.marketPressure.margin = () => {
+        called = true;
+        return 100000;
+    };
+    manager.expansionCandidates(ai, manager.getDepotSystemIds(ai));
+    manager.marketPressure.margin = realMargin;
+    assert.equal(called, false, 'rivals must never use the player-only margin helper');
+});
+
+test('hub and frontier strategies prefer different systems under equal profit', () => {
+    const manager = bareManager();
+    const [hub, frontier] = manager.getAllAIPlayers();
+    const lane = '5>9:7';
+    manager.playerLaneScores = () => new Map([[lane, 1000]]);
+    // Traffic at system 5 must lift a hub candidate and depress a frontier one
+    // even when the exact good pair does not match the player's lane.
+    const candidateFrom5 = { from: 5, to: 9, good: 3, path: [5, 9] };
+    const candidateFrom42 = { from: 42, to: 43, good: 3, path: [42, 43] };
+    const hub5 = manager.routeStrategyScore(hub, candidateFrom5, 100, 1);
+    const hub42 = manager.routeStrategyScore(hub, candidateFrom42, 100, 1);
+    const scout5 = manager.routeStrategyScore(frontier, candidateFrom5, 100, 1);
+    const scout42 = manager.routeStrategyScore(frontier, candidateFrom42, 100, 1);
+    assert.ok(hub5 > hub42, 'hub contest must reward a busy player hub');
+    assert.ok(scout42 > scout5, 'scout blitz must avoid player traffic');
+});
+
+test('fleet growth never buys a ship without a usable lane', () => {
+    const manager = bareManager();
+    const ai = manager.getAllAIPlayers()[0];
+    for (let turn = 0; turn < 6; turn++) manager.processAITurn(ai);
+    const before = ai.vehicles.length;
+    const depots = manager.getDepotSystemIds(ai);
+    const realHasUsableRoute = manager.hasUsableRoute;
+    manager.hasUsableRoute = () => false;
+    ai.credits = 5_000_000;
+    for (let turn = 0; turn < 5; turn++) manager.processAITurn(ai);
+    manager.hasUsableRoute = realHasUsableRoute;
+    assert.equal(ai.vehicles.length, before, 'no ship may be bought into an unusable fleet');
+    assert.equal(depots.length >= 2, true);
+});
+
+test('save restore validates strategy keys and alert days', () => {
+    const manager = bareManager();
+    const saveManager = new SaveManager();
+    const source = saveManager.serializeAIPlayers(manager);
+    const corrupt = source.map((a) => ({
+        ...a,
+        strategy: 'toString',
+        lastAlertDay: { nested: 1 },
+    }));
+    const restored = { aiPlayers: [] };
+    saveManager.restoreAIPlayers(restored, corrupt);
+    assert.equal(restored.aiPlayers[0].strategy, 'hub-contest');
+    assert.equal(restored.aiPlayers[0].lastAlertDay, null);
+    const future = source.map((a) => ({ ...a, lastAlertDay: 1000000 }));
+    saveManager.restoreAIPlayers(restored, future);
+    assert.equal(normalizeAlertDay(1000000), 1000000, 'finite future days stay valid');
+    assert.equal(normalizeAIStrategy('toString', 'easy'), 'scout-blitz');
+    assert.equal(normalizeAlertDay({ nested: 1 }), null);
 });

@@ -2,7 +2,7 @@
 import { BALANCE } from './balance.js';
 import { tripDays } from './Economy.js';
 import { completedOnboardingState } from './Onboarding.js';
-import { defaultAIStrategy, normalizeAlertDay } from './AICompetitor.js';
+import { normalizeAIStrategy, normalizeAlertDay } from './AICompetitor.js';
 
 export const SAVE_VERSION = 7;
 
@@ -207,7 +207,7 @@ export class SaveManager {
         return aiCompetitorManager.aiPlayers.map((ai) => ({
             id: ai.id,
             name: ai.name,
-            strategy: ai.strategy ?? defaultAIStrategy(ai.aggression <= 0.3 ? 'easy' : 'medium'),
+            strategy: normalizeAIStrategy(ai.strategy, ai.aggression <= 0.3 ? 'easy' : 'medium'),
             credits: ai.credits,
             aggression: ai.aggression,
             efficiency: ai.efficiency,
@@ -339,7 +339,7 @@ export class SaveManager {
             name: ai.name,
             // Ticket-1 v7 saves have neither field: backfill deterministically
             // from the difficulty signature so they load without migration.
-            strategy: ai.strategy ?? defaultAIStrategy(ai.aggression <= 0.3 ? 'easy' : 'medium'),
+            strategy: normalizeAIStrategy(ai.strategy, ai.aggression <= 0.3 ? 'easy' : 'medium'),
             credits: ai.credits,
             aggression: ai.aggression,
             efficiency: ai.efficiency,
