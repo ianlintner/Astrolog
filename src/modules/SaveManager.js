@@ -2,7 +2,7 @@
 import { BALANCE } from './balance.js';
 import { tripDays } from './Economy.js';
 import { completedOnboardingState } from './Onboarding.js';
-import { defaultAIStrategy } from './AICompetitor.js';
+import { defaultAIStrategy, normalizeAlertDay } from './AICompetitor.js';
 
 export const SAVE_VERSION = 7;
 
@@ -211,7 +211,7 @@ export class SaveManager {
             credits: ai.credits,
             aggression: ai.aggression,
             efficiency: ai.efficiency,
-            lastAlertDay: ai.lastAlertDay ?? null,
+            lastAlertDay: normalizeAlertDay(ai.lastAlertDay),
             depots: { ...ai.depots },
             warehouses: { ...ai.warehouses },
             vehicles: ai.vehicles.map((v) => ({
@@ -343,7 +343,7 @@ export class SaveManager {
             credits: ai.credits,
             aggression: ai.aggression,
             efficiency: ai.efficiency,
-            lastAlertDay: Number.isFinite(ai.lastAlertDay) ? ai.lastAlertDay : null,
+            lastAlertDay: normalizeAlertDay(ai.lastAlertDay),
             depots: { ...ai.depots },
             warehouses: { ...ai.warehouses },
             vehicles: ai.vehicles.map((v) => ({
@@ -372,5 +372,8 @@ export class SaveManager {
             })),
             tradeRights: ai.tradeRights.map((tr) => ({ ...tr })),
         }));
+        // Pending notices belong to the old world: they are never persisted
+        // and must not surface after a save is loaded.
+        aiCompetitorManager.alerts = [];
     }
 }

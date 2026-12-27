@@ -594,6 +594,7 @@ class Game {
         this.vehicleManager.vehicles = [];
         this.routeManager.routes = [];
         this.aiCompetitorManager.aiPlayers = [];
+        this.aiCompetitorManager.alerts = [];
         this.marketPressure.reset();
         // A fresh charter carries no pending dispatch or modifiers; the modal
         // closes and the background stops being inert.

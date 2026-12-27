@@ -29,6 +29,15 @@ export function defaultAIStrategy(difficulty) {
     return difficulty === 'easy' ? 'scout-blitz' : 'hub-contest';
 }
 
+// Alert state is persisted as a number or the null "never alerted" sentinel.
+// Old saves may carry numeric strings; normalise them in this one place so
+// the queue gate and the save loader can never disagree.
+export function normalizeAlertDay(value) {
+    if (value === null || value === undefined || value === '') return null;
+    const day = Number(value);
+    return Number.isFinite(day) ? day : null;
+}
+
 export function aiStrategyLabel(strategy) {
     return AI_STRATEGIES[strategy]?.label ?? AI_STRATEGIES['hub-contest'].label;
 }
@@ -158,12 +167,22 @@ export class AICompetitorManager {
     }
 
     expansionVehicle(aiPlayer) {
-        const preferred =
-            AI_STRATEGIES[aiPlayer.strategy]?.tiers ?? AI_STRATEGIES['hub-contest'].tiers;
-        const id = preferred.find(
-            (tierId) => BALANCE.vehicleTiers[tierId]?.cost <= aiPlayer.credits
+        // Rank candidate lanes with the same affordability gate used when a
+        // vehicle is actually bought, minus the cost of the new depot. If
+        // nothing is affordable, fall back to the cheapest tier (never the
+        // most expensive one) so the score is never over-valued.
+        const afterDepot = {
+            ...aiPlayer,
+            credits: aiPlayer.credits - BALANCE.depotCost,
+        };
+        return (
+            this.pickStrategyTier(afterDepot, null) ??
+            getTier(
+                Object.keys(BALANCE.vehicleTiers).sort(
+                    (a, b) => BALANCE.vehicleTiers[a].cost - BALANCE.vehicleTiers[b].cost
+                )[0]
+            )
         );
-        return getTier(id ?? preferred[preferred.length - 1]);
     }
 
     expansionCandidates(aiPlayer, depotIds) {
@@ -184,8 +203,8 @@ export class AICompetitorManager {
                 const route = this.routeBetween(candidate.id, depotId, vehicle);
                 if (!route) continue;
                 const net = netPerTrip(route, vehicle) * tripProgress(route.path, vehicle.speed);
-                const contested = [...playerLanes.keys()].some(
-                    (key) => key.startsWith(`${candidate.id}>`) || key.includes(`>${candidate.id}:`)
+                const contested = [...playerLanes.keys()].some((key) =>
+                    this.laneKeyMatchesSystem(key, candidate.id)
                 );
                 const playerBonus =
                     (playerLanes.get(laneKey(route.from, route.to, route.good)) ?? 0) +
@@ -207,6 +226,19 @@ export class AICompetitorManager {
         return ranked;
     }
 
+    // laneKey is `${from}>${to}:${good}`. Parse both endpoints instead of
+    // matching substrings, which would confuse system 1 with system 10.
+    laneKeyMatchesSystem(key, systemId) {
+        const [from, rest] = String(key).split('>');
+        const to = rest?.split(':')[0];
+        return Number(from) === systemId || Number(to) === systemId;
+    }
+
+    playerLaneHasPair(from, to, good) {
+        const playerLanes = this.playerLaneScores();
+        return playerLanes.has(laneKey(from, to, good)) || playerLanes.has(laneKey(to, from, good));
+    }
+
     routeBetween(fromId, toId, vehicle) {
         const from = this.starSystemManager.getSystem(fromId);
         const to = this.starSystemManager.getSystem(toId);
@@ -217,6 +249,9 @@ export class AICompetitorManager {
         for (const exp of from.exports) {
             const imp = to.imports.find((i) => i.id === exp.id);
             if (!imp || imp.price <= exp.price) continue;
+            // Exclusive rights (the player's or another rival's) must make a
+            // candidate lane ineligible here too, not only in findBestRoute.
+            if (this.routeManager.isRouteBlocked(fromId, toId, exp.id, this)) continue;
             const route = {
                 from: fromId,
                 to: toId,
@@ -282,12 +317,16 @@ export class AICompetitorManager {
             }
         }
 
-        // Once routes are running, grow the fleet from surplus cash. Rivals
-        // never sit on an unworked depot: the next freighter is mandatory
-        // while the fleet is behind the depot count, then aggression decides.
+        // Capping the fleet at one spare freighter per depot keeps hubs worked
+        // without the unbounded buying spree that destroyed rival capital.
         const growth = this.pickStrategyTier(aiPlayer, candidateRoute);
-        const fleetBehind = aiPlayer.vehicles.length < this.getDepotSystemIds(aiPlayer).length;
-        if (growth && (fleetBehind || this.random.next() < aiPlayer.aggression)) {
+        const fleetTarget = this.getDepotSystemIds(aiPlayer).length + 1;
+        const fleetBehind = aiPlayer.vehicles.length < fleetTarget;
+        if (
+            growth &&
+            aiPlayer.vehicles.length < fleetTarget &&
+            (fleetBehind || this.random.next() < aiPlayer.aggression)
+        ) {
             this.buyVehicle(aiPlayer, growth.id);
         }
 
@@ -337,7 +376,7 @@ export class AICompetitorManager {
             };
             aiPlayer.routes.push(newRoute);
             vehicle.assignedRoute = newRoute.id;
-            if (this.playerLaneScores().has(laneKey(route.from, route.to, route.good))) {
+            if (this.playerLaneHasPair(route.from, route.to, route.good)) {
                 this.queueAlert(
                     aiPlayer,
                     `${aiPlayer.name} is now contesting your ${this.systemName(route.from)} → ${this.systemName(route.to)} trade lane.`
@@ -358,8 +397,11 @@ export class AICompetitorManager {
     // game drains them into info toasts on each day advance.
     queueAlert(aiPlayer, message, day = this.gameState?.day ?? 0) {
         const interval = BALANCE.aiAlertIntervalDays;
-        const last = aiPlayer.lastAlertDay;
-        if (Number.isFinite(last) && day - last < interval) return false;
+        const last = normalizeAlertDay(aiPlayer.lastAlertDay);
+        // A null sentinel means "never alerted": the first notice is always
+        // allowed (including on day 0). Every later notice is throttled by at
+        // least `interval` days, so two notices on the same day are impossible.
+        if (last !== null && day - last < interval) return false;
         aiPlayer.lastAlertDay = day;
         this.alerts.push(message);
         return true;
