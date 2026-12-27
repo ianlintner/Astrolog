@@ -31,10 +31,14 @@ export function clearOnboarded() {
 }
 
 export class WelcomeModal {
-    constructor({ onStart = () => {} } = {}) {
+    constructor({ onStart = () => {}, onVisibilityChange = () => {} } = {}) {
         this.modal = document.getElementById('welcome-modal');
         this.startButton = this.modal?.querySelector('.start-button');
         this.onStart = onStart;
+        // The game pauses its day clock while this modal is open. Every open
+        // and close path goes through show/showHelp/hide and notifies here, so
+        // first-run, Help, Escape and gamepad launches all resume the clock.
+        this.onVisibilityChange = onVisibilityChange;
         this.selectedCharter = 'standard';
         // Help opens the same modal mid-game. In that mode the charter choice is
         // locked and Start only closes the modal, so an in-progress game can
@@ -253,6 +257,7 @@ export class WelcomeModal {
         this.syncWelcomeMode();
         this.selectCharter(charterId);
         this.startGamepadPolling();
+        this.onVisibilityChange(true);
     }
 
     showHelp(charterId = 'standard') {
@@ -268,12 +273,14 @@ export class WelcomeModal {
         this.syncWelcomeMode();
         this.selectCharter(charterId);
         this.startGamepadPolling();
+        this.onVisibilityChange(true);
     }
 
     hide() {
         this.stopGamepadPolling();
         if (this.modal) this.modal.style.display = 'none';
         this.syncWelcomeMode();
+        this.onVisibilityChange(false);
     }
 
     get isVisible() {

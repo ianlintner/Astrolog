@@ -128,6 +128,10 @@ test('charter loss: deadline overlay, New charter restarts in place, captures 12
     expect(after.status).toBe('running');
     expect(after.routes).toBe(1);
 
+    // New charter reopens the welcome screen; the clock stays paused while the
+    // player reads it, so Launch is required before the next day can tick.
+    await page.locator('#welcome-modal .start-button').click();
+    await expect(page.locator('#welcome-modal')).toBeHidden();
     await page.clock.runFor(5000);
     await expect(page.locator('#day')).toHaveText('2');
     expect(errors).toEqual([]);
