@@ -50,6 +50,40 @@ test('AS-LIVING: map art, beacons, coalesced floaters and toast-safe labels at 1
     expect(art.hazeAlpha.every((alpha) => alpha > 0 && alpha < 0.3)).toBe(true);
     expect(art.eventManagerWired).toBe(true);
 
+    // The backdrop must be baked from the WORLD seed at cold boot, before the
+    // renderer existed when startNewGame()/loadSavedGame() ran.
+    await expect
+        .poll(async () =>
+            page.evaluate(async () => {
+                const { createNebulae } = await import('/astrolog/src/modules/Starfield.js');
+                const game = window.__astrolog;
+                return JSON.stringify(game.renderer.nebulae) === JSON.stringify(createNebulae(42));
+            })
+        )
+        .toBe(true);
+
+    // The baked tile must be seamless: the parallax layer wraps it, so the two
+    // opposite edge columns must not differ by a visible RGB jump.
+    const seam = await page.evaluate(() => {
+        const canvas = window.__astrolog.renderer.nebulaCanvas;
+        const ctx = canvas.getContext('2d');
+        const { width, height } = canvas;
+        const left = ctx.getImageData(0, 0, 1, height).data;
+        const right = ctx.getImageData(width - 1, 0, 1, height).data;
+        const top = ctx.getImageData(0, 0, width, 1).data;
+        const bottom = ctx.getImageData(0, height - 1, width, 1).data;
+        const maxColumn = (a, b) => {
+            let worst = 0;
+            for (let i = 0; i < a.length; i += 4) {
+                for (let c = 0; c < 3; c++) worst = Math.max(worst, Math.abs(a[i + c] - b[i + c]));
+            }
+            return worst;
+        };
+        return { vertical: maxColumn(left, right), horizontal: maxColumn(top, bottom) };
+    });
+    expect(seam.vertical, 'left/right tile edges must match').toBeLessThan(8);
+    expect(seam.horizontal, 'top/bottom tile edges must match').toBeLessThan(8);
+
     // Build a developed hub, a live route and an active dispatch beacon.
     await page.evaluate(() => {
         const game = window.__astrolog;
@@ -122,6 +156,112 @@ test('AS-LIVING: map art, beacons, coalesced floaters and toast-safe labels at 1
         )
     ).toBe(true);
 
+    // The screenshot scene puts all three tiers on LIVE routes, so the
+    // silhouettes are the ones a player actually sees, not a probe-only draw.
+    const liveShips = await page.evaluate(() => {
+        const game = window.__astrolog;
+        const systems = game.starSystemManager.starSystems;
+        const origin = systems.find((s) => game.gameState.getDepotCount(s.id) > 0);
+        const tiers = ['scout', 'hauler', 'liner'];
+        const ids = [];
+        for (const tier of tiers) {
+            const vehicle = game.vehicleManager.createVehicle(tier);
+            const destination = systems[(origin.id + 1 + ids.length * 3) % systems.length];
+            game.routeManager.routes.push({
+                id: 900 + ids.length,
+                active: true,
+                from: origin.id,
+                to: destination.id,
+                path: [origin.id, destination.id],
+                good: origin.exports[0]?.id ?? 'minerals',
+                vehicleId: vehicle.id,
+            });
+            vehicle.position = 0;
+            ids.push(vehicle.id);
+        }
+        game.renderer.dayProgress = 0.5;
+        game.renderer.render();
+        const points = ids.map((id) => ({
+            id,
+            tier: game.vehicleManager.getVehicle(id).tier,
+            point: game.renderer.lastVehiclePoints.get(id),
+        }));
+        return {
+            points,
+            distinct: new Set(
+                points.map((p) => `${Math.round(p.point.x)},${Math.round(p.point.y)}`)
+            ).size,
+        };
+    });
+    expect(liveShips.points.map((p) => p.tier)).toEqual(['scout', 'hauler', 'liner']);
+    expect(liveShips.points.every((p) => Number.isFinite(p.point?.x))).toBe(true);
+    expect(liveShips.distinct).toBe(3);
+
+    // Visual interpolation uses the multiplier of the NEXT day: a storm that
+    // expires on the coming tick must not leave ships lurching forward.
+    const expiringStorm = await page.evaluate(() => {
+        const game = window.__astrolog;
+        const day = game.gameState.day;
+        const route = game.routeManager.routes[0];
+        const previous = game.eventManager.activeModifiers;
+        game.eventManager.activeModifiers = [
+            {
+                eventId: 'expiring_probe',
+                systemId: route.to,
+                scope: 'system',
+                category: 'storm',
+                isStorm: true,
+                expiresDay: day,
+                speedMultiplier: 0.7,
+            },
+        ];
+        const result = {
+            today: game.eventManager.speedMultiplier(route),
+            upcoming: game.renderer.eventSpeedForNextDay(route),
+        };
+        game.eventManager.activeModifiers = previous;
+        return result;
+    });
+    expect(expiringStorm.today).toBeCloseTo(0.7, 5);
+    expect(expiringStorm.upcoming).toBe(1);
+
+    // Hub tiers cover warehouse-only systems and counts above four.
+    const hubs = await page.evaluate(() => {
+        const game = window.__astrolog;
+        const renderer = game.renderer;
+        const ctx = renderer.ctx;
+        const systems = game.starSystemManager.starSystems;
+        const plain = systems.find((s) => game.gameState.getDepotCount(s.id) === 0);
+        game.gameState.warehouses[plain.id] = 2;
+        const developed = systems.find(
+            (s) => s.id !== plain.id && game.gameState.getDepotCount(s.id) > 0
+        );
+        game.gameState.warehouses[developed.id] = 5;
+        let rings = 0;
+        let overflow = null;
+        const arc = ctx.arc.bind(ctx);
+        const fillText = ctx.fillText.bind(ctx);
+        ctx.arc = (x, y, radius, ...rest) => {
+            if (Math.abs(radius - 16) < 0.01) rings++;
+            return arc(x, y, radius, ...rest);
+        };
+        ctx.fillText = (text, x, y, ...rest) => {
+            if (String(text).startsWith('×')) overflow = String(text);
+            return fillText(text, x, y, ...rest);
+        };
+        try {
+            renderer.drawShip(renderer.ctx, 100, 100, 0, { color: '#fff' }, 'scout');
+            renderer.renderStarSystems(ctx);
+        } finally {
+            ctx.arc = arc;
+            ctx.fillText = fillText;
+        }
+        return { rings, overflow, warehouseOnly: game.gameState.getWarehouseCount(plain.id) };
+    });
+    expect(hubs.warehouseOnly).toBe(2);
+    expect(hubs.rings, 'warehouse-only systems also get a hub ring').toBeGreaterThanOrEqual(2);
+    expect(hubs.overflow).toBe('×5');
+
     // Coalesce deliveries at one system inside 800ms into a single sum.
     const floater = await page.evaluate(() => {
         const game = window.__astrolog;
@@ -141,6 +281,46 @@ test('AS-LIVING: map art, beacons, coalesced floaters and toast-safe labels at 1
     expect(floater.amount).toBe(75);
     expect(floater.coalesced).toBe(3);
     expect(floater.total).toBeGreaterThanOrEqual(3);
+
+    // Drawn glyph bounds, not queue length: an 800ms-gap at one system and
+    // simultaneous deliveries at neighbouring systems must not overlap.
+    const glyphs = await page.evaluate(() => {
+        const game = window.__astrolog;
+        const renderer = game.renderer;
+        const ctx = renderer.ctx;
+        const systems = game.starSystemManager.starSystems;
+        const origin = systems.find((s) => game.gameState.getDepotCount(s.id) > 0);
+        const neighbour = systems[origin.id + 1];
+        const now = Date.now();
+        renderer.floaters = [
+            { id: origin.id, x: origin.x, y: origin.y, amount: 30, born: now - 799, count: 1 },
+            { id: origin.id, x: origin.x, y: origin.y, amount: 35, born: now - 5, count: 1 },
+            { id: neighbour.id, x: neighbour.x, y: neighbour.y, amount: 40, born: now, count: 1 },
+        ];
+        const boxes = [];
+        const fillText = ctx.fillText.bind(ctx);
+        ctx.fillText = (text, x, y, ...rest) => {
+            const width = ctx.measureText(text).width;
+            boxes.push({ left: x - width / 2, right: x + width / 2, top: y - 16, bottom: y + 3 });
+            return fillText(text, x, y, ...rest);
+        };
+        try {
+            renderer.renderDeliveryFloaters(ctx);
+        } finally {
+            ctx.fillText = fillText;
+        }
+        const hit = (a, b) =>
+            a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+        let collisions = 0;
+        for (let i = 0; i < boxes.length; i++) {
+            for (let j = i + 1; j < boxes.length; j++) {
+                if (hit(boxes[i], boxes[j])) collisions++;
+            }
+        }
+        return { boxes: boxes.length, collisions };
+    });
+    expect(glyphs.boxes).toBe(3);
+    expect(glyphs.collisions, 'floater glyphs must never overlap').toBe(0);
 
     // Fire toasts and verify the actually drawn label plates clear them.
     await page.evaluate(async () => {
@@ -198,4 +378,113 @@ test('AS-LIVING: map art, beacons, coalesced floaters and toast-safe labels at 1
     await page.clock.runFor(1200);
     await shot(page, 'living-map-1280.png');
     expect(errors, `console errors: ${errors.join('; ')}`).toEqual([]);
+});
+
+// The toast/label contract must hold at short desktop frames and when a
+// desktop window holds a narrow canvas: the viewport (not the canvas) decides
+// which toast layout applies.
+for (const viewport of [
+    { width: 1280, height: 260 },
+    { width: 900, height: 342 },
+    { width: 382, height: 280 },
+]) {
+    test(`AS-LIVING: toast-safe labels stay inside the frame at ${viewport.width}x${viewport.height}`, async ({
+        page,
+    }) => {
+        await page.clock.install();
+        await page.setViewportSize(viewport);
+        await page.goto(URL);
+        await page.waitForFunction(
+            () => window.__astrolog?.starSystemManager?.starSystems?.length === 100
+        );
+        await freezeClock(page);
+        const welcome = page.locator('#welcome-modal');
+        if (await welcome.isVisible()) await welcome.locator('.start-button').click();
+        await expect(welcome).toBeHidden();
+
+        await page.evaluate(async () => {
+            const { toast } = await import('/astrolog/src/modules/Notify.js');
+            for (const message of [
+                'Cargo delivered to the hub district',
+                'Storm slowing every nearby lane',
+                'A new charter opportunity is available',
+            ]) {
+                toast(message, 'info', 9000);
+            }
+        });
+        await expect(page.locator('#toasts .toast:not(.toast-leaving)')).toHaveCount(3);
+
+        const result = await page.evaluate(() => {
+            const renderer = window.__astrolog.renderer;
+            const ctx = renderer.ctx;
+            const canvasRect = renderer.canvas.getBoundingClientRect();
+            const toasts = [...document.querySelectorAll('#toasts .toast:not(.toast-leaving)')].map(
+                (node) => {
+                    const r = node.getBoundingClientRect();
+                    return {
+                        left: r.left - canvasRect.left,
+                        top: r.top - canvasRect.top,
+                        right: r.right - canvasRect.left,
+                        bottom: r.bottom - canvasRect.top,
+                    };
+                }
+            );
+            const plates = [];
+            const fillRect = ctx.fillRect.bind(ctx);
+            ctx.fillRect = (x, y, w, h) => {
+                if (String(ctx.fillStyle).replace(/\s/g, '') === 'rgba(3,8,12,0.72)') {
+                    plates.push({ left: x, top: y, right: x + w, bottom: y + h });
+                }
+                return fillRect(x, y, w, h);
+            };
+            try {
+                renderer.renderLabels(ctx);
+            } finally {
+                ctx.fillRect = fillRect;
+            }
+            const hit = (a, b) =>
+                a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+            return {
+                collisions: plates.filter((plate) => toasts.some((rect) => hit(plate, rect)))
+                    .length,
+                outside: plates.filter(
+                    (p) =>
+                        p.left < -3 ||
+                        p.right > renderer.width + 3 ||
+                        p.top < -3 ||
+                        p.bottom > renderer.height + 3
+                ).length,
+                plates: plates.length,
+                viewportWidth: window.innerWidth,
+            };
+        });
+        expect(result.viewportWidth).toBe(viewport.width);
+        expect(result.collisions, 'no drawn label may touch a live toast').toBe(0);
+        expect(result.outside, 'every drawn label stays on the canvas').toBe(0);
+    });
+}
+
+test('AS-LIVING: a saved charter reloads with its own nebula seed', async ({ page }) => {
+    await page.clock.install();
+    await page.goto(URL);
+    await page.waitForFunction(
+        () => window.__astrolog?.starSystemManager?.starSystems?.length === 100
+    );
+    const welcome = page.locator('#welcome-modal');
+    if (await welcome.isVisible()) await welcome.locator('.start-button').click();
+    await expect(welcome).toBeHidden();
+
+    // Save from a different seed, then reload: the baked backdrop must follow
+    // the save's RNG seed rather than the default STARFIELD_SEED.
+    const expected = await page.evaluate(async () => {
+        const { createNebulae } = await import('/astrolog/src/modules/Starfield.js');
+        const game = window.__astrolog;
+        game.random.seed = 4242;
+        game.saveGame();
+        return JSON.stringify(createNebulae(4242));
+    });
+    await page.reload();
+    await page.waitForFunction(() => window.__astrolog?.renderer?.nebulae?.length >= 3);
+    const actual = await page.evaluate(() => JSON.stringify(window.__astrolog.renderer.nebulae));
+    expect(actual).toBe(expected);
 });

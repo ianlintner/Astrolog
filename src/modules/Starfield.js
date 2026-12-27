@@ -103,6 +103,26 @@ export function bakeNebulaCanvas(nebulae, width, height) {
             }
         }
     }
+    // Even with wrapped copies, the sampled column just inside an edge can
+    // differ slightly because of gradient anti-aliasing. Fade the tile's
+    // perimeter to transparent so both sides of a wrap meet at exactly zero.
+    const fade = Math.max(16, Math.min(64, canvas.width * 0.1, canvas.height * 0.1));
+    ctx.globalCompositeOperation = 'destination-in';
+    const fadeX = ctx.createLinearGradient(0, 0, canvas.width, 0);
+    fadeX.addColorStop(0, 'rgba(0,0,0,0)');
+    fadeX.addColorStop(fade / canvas.width, 'rgba(0,0,0,1)');
+    fadeX.addColorStop(1 - fade / canvas.width, 'rgba(0,0,0,1)');
+    fadeX.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = fadeX;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    const fadeY = ctx.createLinearGradient(0, 0, 0, canvas.height);
+    fadeY.addColorStop(0, 'rgba(0,0,0,0)');
+    fadeY.addColorStop(fade / canvas.height, 'rgba(0,0,0,1)');
+    fadeY.addColorStop(1 - fade / canvas.height, 'rgba(0,0,0,1)');
+    fadeY.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = fadeY;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.globalCompositeOperation = 'source-over';
     return canvas;
 }
 
