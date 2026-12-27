@@ -445,6 +445,20 @@ export class EventManager {
         return clamp(this.multiplier(route, 'speedMultiplier'), 0.5, 1.5);
     }
 
+    // Visual interpolation must use the multiplier of the UPCOMING day: the
+    // simulation expires modifiers (expiresDay < newDay) before it advances
+    // either fleet, so a storm that ends on this tick must not be applied to
+    // the delta we interpolate towards. `day` is the current game day.
+    speedMultiplierForNextDay(route, day) {
+        const active = this.activeModifiers;
+        this.activeModifiers = active.filter((modifier) => modifier.expiresDay > day);
+        try {
+            return this.speedMultiplier(route);
+        } finally {
+            this.activeModifiers = active;
+        }
+    }
+
     fuelMultiplier(route) {
         return clamp(this.multiplier(route, 'fuelMultiplier'), 0.5, 1.5);
     }

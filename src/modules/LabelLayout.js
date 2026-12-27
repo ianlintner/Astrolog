@@ -60,7 +60,10 @@ export function showLabelsForZoom(zoom) {
 // Candidates are `{ id, text, box, keep }`. Kept labels (selected or player-
 // owned systems) always draw and reserve their boxes first; ordinary labels
 // are then added when clear, and disappear altogether below the zoom floor.
-export function layoutLabels(candidates, { zoom = 1, padding = 2 } = {}) {
+// `excludedRects` are hard blocks (toasts, HUD): ordinary labels never draw
+// inside one, checked against the rects themselves rather than the kept-label
+// list so the exclusion still holds when no kept label is nearby.
+export function layoutLabels(candidates, { zoom = 1, padding = 2, excludedRects = [] } = {}) {
     const kept = candidates.filter((item) => item.keep);
     const drawn = new Set(kept);
     const placed = kept.map((item) => item.box);
@@ -68,6 +71,7 @@ export function layoutLabels(candidates, { zoom = 1, padding = 2 } = {}) {
     if (showLabelsForZoom(zoom)) {
         for (const item of candidates) {
             if (item.keep) continue;
+            if (excludedRects.some((rect) => boxesOverlap(rect, item.box, padding))) continue;
             if (placed.some((box) => boxesOverlap(box, item.box, padding))) continue;
             placed.push(item.box);
             drawn.add(item);

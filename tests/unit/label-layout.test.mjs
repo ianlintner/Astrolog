@@ -86,6 +86,51 @@ test('kept labels always draw, even when they overlap and zoom is low', () => {
     );
 });
 
+test('excludedRects hide ordinary labels but never kept labels', () => {
+    const toast = { left: 80, top: 20, right: 260, bottom: 70 };
+    // `under-toast` is the ONLY label near the toast: it must be skipped
+    // because of excludedRects, not because a kept label happened to sit on
+    // top of it.
+    const drawn = layoutLabels(
+        [
+            candidate('under-toast', 170, 60),
+            candidate('far', 700, 60),
+            candidate('owned-under-toast', 170, 60, true),
+        ],
+        { excludedRects: [toast] }
+    );
+    assert.deepEqual(
+        drawn.map((item) => item.id),
+        ['far', 'owned-under-toast']
+    );
+
+    // No kept label in the scene: the toast rect alone still excludes.
+    const alone = layoutLabels([candidate('under-toast', 170, 60), candidate('far', 700, 60)], {
+        excludedRects: [toast],
+    });
+    assert.deepEqual(
+        alone.map((item) => item.id),
+        ['far']
+    );
+
+    // Kept labels always draw (contract: they are what the player is looking
+    // at); only ordinary labels are filtered by excludedRects. The renderer
+    // guarantees kept boxes never sit on a toast before they get here.
+    const keptOnly = layoutLabels([candidate('kept-in-toast', 170, 60, true)], {
+        excludedRects: [toast],
+    });
+    assert.deepEqual(
+        keptOnly.map((item) => item.id),
+        ['kept-in-toast']
+    );
+
+    // Omitted excludedRects preserves the original behaviour.
+    assert.deepEqual(
+        layoutLabels([candidate('a', 170, 60)]).map((item) => item.id),
+        ['a']
+    );
+});
+
 test('a kept label reserves its box against normal labels at high zoom', () => {
     const drawn = layoutLabels([
         candidate('normal-first', 100, 50),

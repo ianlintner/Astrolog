@@ -5,7 +5,7 @@
 const DEFAULT_DURATION = 3000;
 const EXIT_MS = 160;
 const KINDS = new Set(['info', 'success', 'error']);
-const MAX_TOASTS = 5;
+export const MAX_TOASTS = 3;
 
 export function createToastQueue(capacity = MAX_TOASTS) {
     const limit = Number.isFinite(capacity) && capacity >= 1 ? Math.floor(capacity) : MAX_TOASTS;

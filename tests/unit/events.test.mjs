@@ -990,3 +990,34 @@ test('a dispatch choice states its effect once, and says what is missing when un
     const [bare] = UIManager.eventChoiceViews([{ key: 'B', label: 'Skip' }], 0);
     assert.match(bare.note, /always available/);
 });
+
+test('speedMultiplierForNextDay drops storms that expire on the coming day', () => {
+    const events = new EventManager(42);
+    const route = { path: [0, 1], from: 0, to: 1, good: 'minerals' };
+    events.addModifier({
+        eventId: 'ending',
+        systemId: 1,
+        scope: 'system',
+        category: 'storm',
+        isStorm: true,
+        expiresDay: 7,
+        speedMultiplier: 0.7,
+    });
+    events.addModifier({
+        eventId: 'ongoing',
+        systemId: 1,
+        scope: 'system',
+        category: 'storm',
+        isStorm: true,
+        expiresDay: 8,
+        speedMultiplier: 0.8,
+    });
+
+    // The active modifier is still visible for UI beacons and today's economy.
+    assert.equal(events.speedMultiplier(route), 0.7 * 0.8);
+    // advanceWorldDay() increments the day, then expires `expiresDay < day`,
+    // so `ending` is gone by the time the next step interpolates.
+    assert.equal(events.speedMultiplierForNextDay(route, 7), 0.8);
+    assert.equal(events.activeModifiers.length, 2, 'the query must not mutate state');
+    assert.equal(events.speedMultiplierForNextDay(route, 8), 1);
+});

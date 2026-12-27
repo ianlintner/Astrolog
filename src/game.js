@@ -122,6 +122,13 @@ class Game {
             this.routeManager,
             this.aiCompetitorManager
         );
+        this.renderer.setEventManager(this.eventManager);
+        // The renderer is created after startNewGame()/loadSavedGame(), so
+        // their resetBackdrop() calls are no-ops on a cold boot. Bake the
+        // backdrop from the active world seed here as well; both launch paths
+        // (fresh ?seed= and save reload) then share the same cloud layout as
+        // an in-place New Charter.
+        this.renderer.resetBackdrop(this.random.seed);
 
         // Keep the canvas CSS size and backing store in sync after the
         // renderer exists so camera maths uses logical (CSS) pixels.
@@ -334,6 +341,7 @@ class Game {
         this.initialStartingSystem = startNewWorld(this);
         this.starterDepots = this.gameState.getTotalDepots();
         this.starterVehicles = this.vehicleManager.getCount();
+        this.renderer?.resetBackdrop(this.random.seed);
     }
 
     loadSavedGame(savedGame) {
@@ -346,6 +354,7 @@ class Game {
         this.starterDepots = savedGame.onboarding?.starterDepots ?? this.gameState.getTotalDepots();
         this.starterVehicles =
             savedGame.onboarding?.starterVehicles ?? this.vehicleManager.getCount();
+        this.renderer?.resetBackdrop(this.random.seed);
     }
 
     saveGame() {
