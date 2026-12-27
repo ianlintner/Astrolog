@@ -38,6 +38,7 @@ test('layout: actionable panel block fits above the fold at 1280x720', async ({ 
 
         const bounds = await page.evaluate(() => {
             const bottom = (id) => document.getElementById(id).getBoundingClientRect().bottom;
+            const chips = document.getElementById('event-chips');
             return {
                 hud: bottom('charter-hud'),
                 checklist: bottom('onboarding-checklist'),
@@ -45,8 +46,15 @@ test('layout: actionable panel block fits above the fold at 1280x720', async ({ 
                 trades: bottom('best-trades'),
                 plan: bottom('btn-plan-from'),
                 scrollWidth: document.documentElement.scrollWidth,
+                // Day-1 has no active dispatches: the empty row must not cost
+                // fold budget (it pushed the planner to 722px once PR 42 merged).
+                chipsHeight: chips ? chips.getBoundingClientRect().height : 0,
             };
         });
+        expect(
+            bounds.chipsHeight,
+            `seed ${seed}: empty #event-chips is ${bounds.chipsHeight}px tall`
+        ).toBe(0);
         expect(bounds.hud, `seed ${seed}: #charter-hud bottom ${bounds.hud}px`).toBeLessThanOrEqual(
             720
         );
