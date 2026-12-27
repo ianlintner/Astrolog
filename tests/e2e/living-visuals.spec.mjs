@@ -225,6 +225,50 @@ test('AS-LIVING: map art, beacons, coalesced floaters and toast-safe labels at 1
     expect(expiringStorm.today).toBeCloseTo(0.7, 5);
     expect(expiringStorm.upcoming).toBe(1);
 
+    // Visual continuity across the expiry tick: sample the ship just before
+    // and just after the day turns over. The pre-tick render must already use
+    // the un-stormed multiplier so neither player nor rival ships lurch.
+    const continuity = await page.evaluate(async () => {
+        const { tripProgress } = await import('/astrolog/src/modules/Economy.js');
+        const game = window.__astrolog;
+        const renderer = game.renderer;
+        const route = game.routeManager.routes.find(
+            (r) => game.vehicleManager.getVehicle(r.vehicleId)?.tier === 'scout'
+        );
+        const events = game.eventManager;
+        const previousDay = game.gameState.day;
+        const previous = events.activeModifiers;
+        const vehicle = game.vehicleManager.getVehicle(route.vehicleId);
+        const originalPosition = vehicle.position;
+        vehicle.position = 0;
+        events.activeModifiers = [
+            {
+                eventId: 'expiring_visual',
+                systemId: route.to,
+                scope: 'system',
+                category: 'storm',
+                isStorm: true,
+                expiresDay: previousDay,
+                speedMultiplier: 0.7,
+            },
+        ];
+        renderer.dayProgress = 0.98;
+        renderer.render();
+        const before = renderer.lastVehiclePoints.get(vehicle.id);
+        game.gameState.day = previousDay + 1;
+        events.expireModifiers(game.gameState.day);
+        // The simulation advances one full day with the now-unstormed speed.
+        vehicle.position += tripProgress(route.path, vehicle.speed, 1);
+        renderer.dayProgress = 0;
+        renderer.render();
+        const after = renderer.lastVehiclePoints.get(vehicle.id);
+        vehicle.position = originalPosition;
+        game.gameState.day = previousDay;
+        events.activeModifiers = previous;
+        return { distance: Math.hypot(after.x - before.x, after.y - before.y) };
+    });
+    expect(continuity.distance, 'ships must not jump on the storm-expiry tick').toBeLessThan(8);
+
     // Hub tiers cover warehouse-only systems and counts above four.
     const hubs = await page.evaluate(() => {
         const game = window.__astrolog;
