@@ -666,7 +666,14 @@ class Game {
         this.uiManager?.renderEventModal?.();
         document.getElementById('event-modal')?.classList.remove('open');
         document.body?.classList?.remove('event-modal-open');
-        for (const id of ['game-container', 'help-button', 'btn-mute', 'btn-music', 'toasts']) {
+        for (const id of [
+            'game-container',
+            'map-controls',
+            'help-button',
+            'btn-mute',
+            'btn-music',
+            'toasts',
+        ]) {
             const element = document.getElementById(id);
             element?.removeAttribute?.('inert');
             element?.removeAttribute?.('aria-hidden');

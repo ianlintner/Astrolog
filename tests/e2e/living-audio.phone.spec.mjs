@@ -161,7 +161,15 @@ test('AS-LIVING phone: 44px HUD targets and zero overlap in both music states', 
     const before = await music.boundingBox();
     await music.click();
     await expect(music).toHaveAttribute('aria-pressed', 'true');
-    await expect(music).toHaveText('[MUS]');
+    // The visible glyph is drawn by ::before; textContent still holds the
+    // original accessible label, so assert the actual rendered state.
+    await expect
+        .poll(() =>
+            page.evaluate(
+                () => getComputedStyle(document.getElementById('btn-music'), '::before').content
+            )
+        )
+        .toContain('[M--]');
     const after = await music.boundingBox();
     expect(Math.abs(before.width - after.width)).toBeLessThan(0.01);
     expect(Math.abs(before.x - after.x)).toBeLessThan(0.01);

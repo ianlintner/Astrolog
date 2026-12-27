@@ -21,6 +21,7 @@ function memoryStorage() {
 function fakeContext(state) {
     const gains = [];
     const ramps = [];
+    let oscillatorCount = 0;
     const param = () => ({
         value: 0,
         setValueAtTime(v) {
@@ -39,10 +40,14 @@ function fakeContext(state) {
     return {
         gains,
         ramps,
+        get oscillatorCount() {
+            return oscillatorCount;
+        },
         state: 'running',
         currentTime: 0,
         destination: {},
         createOscillator() {
+            oscillatorCount += 1;
             return {
                 type: 'sine',
                 frequency: param(),
@@ -181,7 +186,7 @@ test('mood transitions are smooth and derived from storm/charter state', () => {
     }
 });
 
-test('page visibility pauses and restores the soundtrack', async () => {
+test('page visibility tears down the synth and restores it on show', () => {
     const listeners = new Map();
     const fakeDocument = {
         visibilityState: 'visible',
@@ -193,21 +198,46 @@ test('page visibility pauses and restores the soundtrack', async () => {
         },
     };
     const previousDocument = globalThis.document;
+    const realSetInterval = globalThis.setInterval;
+    const realClearInterval = globalThis.clearInterval;
+    const timers = new Map();
+    let nextTimer = 1;
+    globalThis.setInterval = (fn) => {
+        const id = nextTimer++;
+        timers.set(id, fn);
+        return id;
+    };
+    globalThis.clearInterval = (id) => timers.delete(id);
     globalThis.document = fakeDocument;
     const { audio, music, ctx } = setup();
     try {
         audio.unlock();
-        const master = ctx.gains[1];
-        assert.ok(master.gain.value > 0);
+        assert.equal(timers.size, 1, 'visible unlock starts the arpeggio timer');
+        assert.equal(ctx.oscillatorCount, 2, 'drone has two voices');
+        assert.ok(ctx.gains[1].gain.value > 0);
+
         fakeDocument.visibilityState = 'hidden';
         listeners.get('visibilitychange')();
-        assert.equal(master.gain.value, 0, 'hidden tab ramps music to silence');
+        assert.equal(timers.size, 0, 'hidden tab clears the arpeggio interval');
+        assert.equal(ctx.gains[1].gain.value, 0, 'hidden tab ramps music to silence');
+        const createdWhileHidden = ctx.oscillatorCount;
+        // Even if a stale timer callback were invoked, no node may be created.
+        for (const fn of timers.values()) fn();
+        assert.equal(ctx.oscillatorCount, createdWhileHidden, 'no synthesis while hidden');
+
+        const gainsBeforeShow = ctx.gains.length;
         fakeDocument.visibilityState = 'visible';
         listeners.get('visibilitychange')();
+        assert.equal(timers.size, 1, 'returning to the tab restarts the arpeggio');
+        assert.ok(ctx.oscillatorCount > createdWhileHidden, 'drone is rebuilt on show');
+        const master = ctx.gains[gainsBeforeShow];
         assert.ok(master.gain.value > 0 && master.gain.value <= 0.06);
         music.destroy();
+        assert.equal(timers.size, 0, 'teardown clears the timer');
         assert.equal(listeners.has('visibilitychange'), false, 'teardown removes the listener');
     } finally {
+        globalThis.setInterval = realSetInterval;
+        globalThis.clearInterval = realClearInterval;
         delete globalThis.AudioContext;
         if (previousDocument === undefined) delete globalThis.document;
         else globalThis.document = previousDocument;

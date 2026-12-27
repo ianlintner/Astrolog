@@ -104,10 +104,19 @@ export class UIManager {
     }
 
     // Everything behind the dispatch dialog is inert while it is open: the
-    // game container and the fixed Help/Mute buttons cannot be focused,
-    // clicked or tabbed to. #event-modal sits above them (z-index).
+    // game container and the fixed #map-controls row (including its Help,
+    // Mute and Music buttons) cannot be focused, clicked or tabbed to.
+    // The individual button ids stay in the list for backwards compatibility
+    // with callers that hold direct references to them.
     setBackgroundInert(open) {
-        const background = ['game-container', 'help-button', 'btn-mute', 'toasts'];
+        const background = [
+            'game-container',
+            'map-controls',
+            'help-button',
+            'btn-mute',
+            'btn-music',
+            'toasts',
+        ];
         for (const id of background) {
             const element = document.getElementById(id);
             if (!element) continue;

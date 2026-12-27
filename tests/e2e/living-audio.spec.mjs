@@ -174,6 +174,13 @@ for (const [width, height] of [
         const before = await music.boundingBox();
         await music.click();
         await expect(music).toHaveAttribute('aria-pressed', 'true');
+        await expect
+            .poll(() =>
+                page.evaluate(
+                    () => getComputedStyle(document.getElementById('btn-music'), '::before').content
+                )
+            )
+            .toContain('[M--]');
         const after = await music.boundingBox();
         expect(Math.abs(before.width - after.width)).toBeLessThan(0.01);
         expect(Math.abs(before.x - after.x)).toBeLessThan(0.01);

@@ -105,8 +105,16 @@ export function createAmbientMusic(audio, storage) {
     let hidden = false;
     const onVisibility = () => {
         hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
-        applyMood();
-        if (!hidden) start();
+        if (hidden) {
+            // Silence alone is not enough: a running arpeggio interval would
+            // keep creating oscillator nodes in a hidden tab. Ramp the master
+            // down (if a graph exists), then tear down the whole graph
+            // including the timer; show rebuilds it via start().
+            if (nodes) applyMood();
+            clearNodes();
+            return;
+        }
+        start();
     };
     if (typeof document !== 'undefined' && document.addEventListener) {
         document.addEventListener('visibilitychange', onVisibility);
@@ -188,16 +196,15 @@ export function createAmbientMusic(audio, storage) {
 
     const unsubscribe =
         audio?.onStateChange?.(() => {
-            if (stopped) return;
-            // On unlock (and on any mute change) re-evaluate the shared context
-            // and the effective music gain in the same tick.
+            if (stopped || hidden) return;
+            // On unlock (and on any mute change) re-evaluate the shared
+            // context and the effective music gain in the same tick.
             applyMood();
-            if (!nodes) start();
-            else applyMood();
+            start();
         }) ?? (() => {});
 
-    // Seed from a persisted master mute even if the audio controller was
-    // constructed before this module (boot order in game.js).
+    // If a context already existed when this module was created (e.g. a
+    // controller constructed before boot), start from that shared context.
     if (audio?.getContext?.()) start();
 
     return {
@@ -233,7 +240,9 @@ export function createAmbientMusic(audio, storage) {
                     const remaining =
                         typeof charter.daysRemaining === 'function'
                             ? charter.daysRemaining(gameState?.day)
-                            : (charter.days ?? Infinity) - (gameState?.day ?? 0);
+                            : Number.isFinite(charter.days) && Number.isFinite(gameState?.day)
+                              ? charter.days - gameState.day
+                              : Infinity;
                     if (remaining <= 15) next = 'urgent';
                 }
             } catch {
