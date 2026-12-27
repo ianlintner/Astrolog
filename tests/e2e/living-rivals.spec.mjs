@@ -2,7 +2,8 @@ import { expect, test } from '@playwright/test';
 import { freezeClock } from './clock.mjs';
 import { shot } from './shots.mjs';
 
-const URL = '/astrolog/?seed=3&test=1';
+// On this seed StarCorp moves onto the starter lane before Day 45 on its own.
+const URL = '/astrolog/?seed=2&test=1';
 
 function watchErrors(page) {
     const errors = [];
@@ -45,31 +46,56 @@ async function reachMidGame(page, targetDay = 45) {
     throw new Error('mid-game day was not reached');
 }
 
+// Keep every info toast with the day it appeared; they leave after 3 seconds.
+async function recordNotices(page) {
+    await page.evaluate(() => {
+        window.__notices = [];
+        new MutationObserver((changes) => {
+            for (const node of changes.flatMap((change) => [...change.addedNodes])) {
+                if (!node.classList?.contains('toast-info')) continue;
+                window.__notices.push({
+                    day: window.__astrolog.gameState.day,
+                    text: node.textContent,
+                });
+            }
+        }).observe(document.body, { childList: true, subtree: true });
+    });
+}
+
 test('AS-LIVING: two rivals expand, contest lanes and report their strategies by Day 45', async ({
     page,
 }) => {
     const { errors, dialogs } = watchErrors(page);
     await boot(page);
+    await recordNotices(page);
+    const startMargin = await page.evaluate(
+        () => window.__astrolog.routeManager.getActiveRoutes()[0].effectiveProfit
+    );
     const day = await reachMidGame(page);
     expect(day).toBeGreaterThanOrEqual(45);
 
     const state = await page.evaluate(() => {
         const game = window.__astrolog;
-        const rivals = game.aiCompetitorManager.getAllAIPlayers();
+        const manager = game.aiCompetitorManager;
+        const rivals = manager.getAllAIPlayers();
+        const key = (route) => `${route.from}>${route.to}:${route.good}`;
+        const starter = game.routeManager.getActiveRoutes()[0];
+        const contest = rivals[0].routes.find((r) => r.active && key(r) === key(starter));
         return {
-            depots: Object.fromEntries(
-                rivals.map((ai) => [ai.name, game.aiCompetitorManager.getAIDepotCount(ai)])
-            ),
+            depots: Object.fromEntries(rivals.map((ai) => [ai.name, manager.getAIDepotCount(ai)])),
             strategies: Object.fromEntries(rivals.map((ai) => [ai.name, ai.strategy])),
             idle: rivals.reduce(
                 (sum, ai) => sum + ai.vehicles.filter((v) => v.assignedRoute === null).length,
                 0
             ),
-            rivalRoutes: rivals.reduce(
-                (sum, ai) => sum + ai.routes.filter((route) => route.active).length,
-                0
-            ),
+            rivalRoutes: rivals.map((ai) => ai.routes.filter((route) => route.active).length),
+            starCorpFleet: rivals[0].vehicles.length,
             dashRows: game.renderer.legendRows().filter((row) => row.dash?.length > 0).length,
+            contest: contest ? key(contest) : null,
+            starter: key(starter),
+            margin: starter.effectiveProfit,
+            lane: [starter.from, starter.to].map((id) => manager.systemName(id)).join(' → '),
+            notices: window.__notices,
         };
     });
 
@@ -79,64 +105,28 @@ test('AS-LIVING: two rivals expand, contest lanes and report their strategies by
         'StarCorp Industries': 'hub-contest',
         'Galactic Express': 'scout-blitz',
     });
-    expect(state.rivalRoutes).toBeGreaterThan(0);
+    for (const routes of state.rivalRoutes) expect(routes).toBeGreaterThan(0);
+    expect(state.starCorpFleet, 'StarCorp buys more freighters').toBeGreaterThan(1);
     expect(state.dashRows).toBeGreaterThanOrEqual(2);
     // Every purchased rival freighter is working a route, not sitting idle.
     expect(state.idle).toBe(0);
 
-    // Prove the contest end to end at mid-game: find a lane the rival could
-    // naturally choose, mirror it as a player trade route, then let the
-    // rival's own assignment pick it without pinning findBestRoute, and
-    // verify the throttled alert reaches an info toast.
-    const contest = await page.evaluate(() => {
-        const game = window.__astrolog;
-        const manager = game.aiCompetitorManager;
-        const ai = manager.getAllAIPlayers()[0];
-        const ship = ai.vehicles.find((v) => v.assignedRoute) ?? ai.vehicles[0];
-        if (!ship) return null;
-        // Free this one rival ship, then ask the rival's own decision path
-        // which lane it would pick next — no monkey-patching.
-        const oldRouteId = ship.assignedRoute;
-        ai.routes = ai.routes.filter((route) => route.id !== oldRouteId);
-        ship.assignedRoute = null;
-        const pick = manager.findBestRoute(ai, manager.getDepotSystemIds(ai), ship, {
-            excludeVehicleId: ship.id,
-        });
-        if (!pick) return null;
-        // The player is already trading that lane, so the rival's own choice
-        // is a contest; record it on a free player vehicle.
-        const playerVehicle = game.vehicleManager.createVehicle();
-        const playerRouteId = `e2e_player_${pick.good}`;
-        playerVehicle.assignedRoute = playerRouteId;
-        game.routeManager.routes.push({
-            vehicleId: playerVehicle.id,
-            id: playerRouteId,
-            from: pick.from,
-            to: pick.to,
-            good: pick.good,
-            path: pick.path,
-            profit: pick.profit,
-            buyPrice: pick.buyPrice,
-            sellPrice: pick.sellPrice,
-            active: true,
-            owner: 'player',
-        });
-        ai.lastAlertDay = null;
-        manager.evaluateAndCreateRoutes(ai);
-        const chosen = ai.routes.find((route) => route.vehicleId === ship.id);
-        document.getElementById('toasts')?.replaceChildren();
-        game.advanceDay();
-        return {
-            pick: `${pick.from}>${pick.to}:${pick.good}`,
-            chosen: chosen ? `${chosen.from}>${chosen.to}:${chosen.good}` : null,
-            toasts: [...document.querySelectorAll('#toasts .toast-info')].map(
-                (node) => node.textContent
-            ),
-        };
-    });
-    expect(contest, 'a live rival lane is needed for the contest check').not.toBeNull();
-    expect(contest.chosen, 'the rival must have assigned its own free ship').toBe(contest.pick);
-    expect(contest.toasts.some((message) => message.includes('contesting'))).toBe(true);
+    // The contest is StarCorp's own choice: the test only let the days pass. The
+    // player's margin drops and one notice names the lane.
+    expect(state.contest, 'StarCorp runs the starter lane').toBe(state.starter);
+    expect(state.margin).toBeLessThan(startMargin);
+    const contests = state.notices.filter(({ text }) => text.includes('contesting'));
+    expect(contests.map(({ text }) => text)).toEqual([
+        `StarCorp Industries is now contesting your ${state.lane} lane.`,
+    ]);
+    // Each rival speaks at most once every ten days.
+    for (const name of Object.keys(state.depots)) {
+        const days = state.notices.filter(({ text }) => text.startsWith(name)).map((n) => n.day);
+        expect(days.length, `${name} reported its expansion`).toBeGreaterThan(0);
+        for (let i = 1; i < days.length; i++) {
+            expect(days[i] - days[i - 1]).toBeGreaterThanOrEqual(10);
+        }
+    }
 
     // Keep the sidebar compact for the visual record: collapse the player's
     // own detail sections and let Rival Intelligence own the panel.
@@ -147,25 +137,20 @@ test('AS-LIVING: two rivals expand, contest lanes and report their strategies by
         const game = window.__astrolog;
         game.uiManager.setSelectedSystem(null);
         game.uiManager.updateAll();
-        // Frame one of the live rival lanes so its dashed stroke is visible.
-        const rival = game.aiCompetitorManager.getAllAIPlayers()[1];
-        const route = rival.routes.find((r) => r.active && r.path?.length > 1);
-        if (route) {
-            const ends = route.path.map((id) => game.starSystemManager.getSystem(id));
-            const midX = (ends[0].x + ends[ends.length - 1].x) / 2;
-            const midY = (ends[0].y + ends[ends.length - 1].y) / 2;
-            game.renderer.camera.zoom = 0.9;
-            game.renderer.camera.x = 480 - midX * 0.9;
-            game.renderer.camera.y = 300 - midY * 0.9;
-            game.renderer.camera.targetX = game.renderer.camera.x;
-            game.renderer.camera.targetY = game.renderer.camera.y;
-        } else {
-            game.renderer.camera.zoom = 0.55;
-            game.renderer.camera.x = 0;
-            game.renderer.camera.y = 0;
-            game.renderer.camera.targetX = 0;
-            game.renderer.camera.targetY = 0;
-        }
+        // Frame every rival lane in the map area left of the sidebar.
+        const stars = game.aiCompetitorManager
+            .getAllAIPlayers()
+            .flatMap((ai) => ai.routes.filter((r) => r.active).flatMap((r) => r.path))
+            .map((id) => game.starSystemManager.getSystem(id));
+        const [xs, ys] = [stars.map((star) => star.x), stars.map((star) => star.y)];
+        const [left, right] = [Math.min(...xs), Math.max(...xs)];
+        const [top, bottom] = [Math.min(...ys), Math.max(...ys)];
+        const { camera } = game.renderer;
+        camera.zoom = Math.min(1.2, 640 / (right - left), 460 / (bottom - top));
+        camera.x = 500 - ((left + right) / 2) * camera.zoom;
+        camera.y = 370 - ((top + bottom) / 2) * camera.zoom;
+        camera.targetX = camera.x;
+        camera.targetY = camera.y;
         game.renderer.render();
     });
     await page.locator('#section-competitors summary').click();

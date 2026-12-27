@@ -2,7 +2,7 @@
 import { BALANCE } from './balance.js';
 import { tripDays } from './Economy.js';
 import { completedOnboardingState } from './Onboarding.js';
-import { normalizeAIStrategy, normalizeAlertDay } from './AICompetitor.js';
+import { normalizeAIStrategy, normalizeAlertDay, normalizeContest } from './AICompetitor.js';
 
 export const SAVE_VERSION = 7;
 
@@ -237,6 +237,7 @@ export class SaveManager {
                 active: r.active,
                 hasExclusiveRights: r.hasExclusiveRights,
                 owner: r.owner ?? 'rival',
+                contest: normalizeContest(r.contest),
             })),
             tradeRights: ai.tradeRights.map((tr) => ({ ...tr })),
         }));
@@ -374,11 +375,12 @@ export class SaveManager {
                 active: r.active,
                 hasExclusiveRights: r.hasExclusiveRights,
                 owner: this.routeOwner(r, 'rival'),
+                contest: normalizeContest(r.contest),
             })),
             tradeRights: ai.tradeRights.map((tr) => ({ ...tr })),
         }));
-        // Pending notices belong to the old world: they are never persisted
-        // and must not surface after a save is loaded.
+        // Queued notices belong to the old world and must not surface after a
+        // load. A contest still waiting for its turn is kept on its route.
         aiCompetitorManager.alerts = [];
     }
 }

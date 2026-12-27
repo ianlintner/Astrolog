@@ -362,6 +362,16 @@ export function playCharter(seed, policy, charterId = 'standard') {
                 world.aiCompetitorManager.getAIDepotCount(ai),
             ])
         ),
+        // The same per-company rule for fleets: a rival that never buys a second
+        // freighter is a bystander, however many depots it owns.
+        minRivalVehicles: Math.min(
+            ...world.aiCompetitorManager.aiPlayers.map((ai) => ai.vehicles.length)
+        ),
+        // Rival routes that moved onto a lane the player was already trading.
+        rivalContests: world.aiCompetitorManager.aiPlayers.reduce(
+            (sum, ai) => sum + ai.routes.filter((r) => r.contest).length,
+            0
+        ),
         minRivalDepots: world.aiCompetitorManager.aiPlayers.length
             ? Math.min(
                   ...world.aiCompetitorManager.aiPlayers.map((ai) =>
@@ -423,6 +433,8 @@ export function summarize(runs) {
         medianRivalRoutes: median(runs.map((r) => r.rivalRoutes)),
         medianMinRivalDepots: median(runs.map((r) => r.minRivalDepots ?? 0)),
         medianMaxRivalDepots: median(runs.map((r) => r.maxRivalDepots ?? 0)),
+        medianMinRivalVehicles: median(runs.map((r) => r.minRivalVehicles ?? 0)),
+        contestedRuns: runs.filter((r) => r.rivalContests > 0).length,
         medianRivalIdleVehicles: median(runs.map((r) => r.rivalIdleVehicles ?? 0)),
         medianEventsResolved: median(runs.map((r) => r.eventsResolved ?? 0)),
         minEventsResolved: runs.length ? Math.min(...runs.map((r) => r.eventsResolved ?? 0)) : 0,
@@ -478,6 +490,9 @@ export const MIN_EVENTS = Object.freeze({ standard: 3, express: 2 });
 // Both rivals must grow past their old two-depot cap. Min (not sum) across
 // companies is the only number that proves neither rival stayed stranded.
 export const MIN_MEDIAN_RIVAL_DEPOTS = 3;
+
+// Nor may either rival's fleet stop at its opening freighter.
+export const MIN_MEDIAN_RIVAL_VEHICLES = 2;
 
 // Every policy in a report must resolve the minimum median number of
 // dispatches for its charter (Standard 3, Express 2).
@@ -550,6 +565,11 @@ export function checkReport(report, bands = CHECK_BANDS, expressBands = EXPRESS_
                 `greedy rivals expand to median min ${greedy.medianMinRivalDepots ?? 0} depots, need >= ${MIN_MEDIAN_RIVAL_DEPOTS} for both companies`
             );
         }
+        if ((greedy.medianMinRivalVehicles ?? 0) < MIN_MEDIAN_RIVAL_VEHICLES) {
+            failures.push(
+                `greedy rivals grow to median min ${greedy.medianMinRivalVehicles ?? 0} freighters, need >= ${MIN_MEDIAN_RIVAL_VEHICLES} for both companies`
+            );
+        }
     }
     return failures;
 }
@@ -607,7 +627,9 @@ function formatTable(report) {
             'median final cr',
             'bankruptcies',
             'rival routes',
-            'rival depots (min/median-max)',
+            'rival depots (median min/max)',
+            'rival fleet (median min)',
+            'contested runs',
             'idle rival trucks',
             'events',
         ],
@@ -619,6 +641,8 @@ function formatTable(report) {
             String(s.bankruptcies),
             String(s.medianRivalRoutes),
             `${s.medianMinRivalDepots ?? 0}/${s.medianMaxRivalDepots ?? 0}`,
+            String(s.medianMinRivalVehicles ?? 0),
+            `${s.contestedRuns ?? 0}/${s.seeds}`,
             String(s.medianRivalIdleVehicles ?? 0),
             String(s.medianEventsResolved ?? 0),
         ]),
