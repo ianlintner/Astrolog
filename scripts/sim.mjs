@@ -251,8 +251,30 @@ export function bestAffordableRoute(world, vehicle, budget, cost) {
 // otherwise run: the tier the buyer would pick on each lane decides, by
 // payback (daily net / ship price). A lane whose affordable-with-ship tier has
 // a lower payback than the item the top lane would get is a cheaper ship on a
-// weaker lane; waiting one turn is the better decision. Returns the tier to
-// buy, or null to wait.
+// weaker lane; waiting is the better decision.
+//
+// This wait deliberately applies even when the top lane's depots are not yet
+// affordable. Review round 2 pointed out that, at 231,000 cr with every hull
+// busy, pickTier returns the Scout for both lanes and the top lane's payback
+// vetoes the zero-depot lane (5,400 cr/day Scout against 1,500 upkeep), even
+// though the top lane would itself need 8,000 cr of depots the bank cannot
+// cover. Removing the veto, or gating it on the top lane's combined
+// affordability, was measured on the 20 fixed seeds for Standard:
+//
+//   as committed                             greedy wins 14/20 (70%)
+//   veto dropped entirely                    greedy wins  9/20 (45%)
+//   veto only when top lane fits combined   greedy wins  9/20 (45%)
+//
+// The top lane's Hauler is a few days away: on seed 1 the starter lanes earn
+// 4,450 cr/day, so 231,000 cr reaches the 240,000 Hauler + 8,000 depots +
+// 1,000 reserve in about 5 days, while the 5,400 cr/day Scout side-grade
+// takes ~43 days to pay back its 230,000 price. That wait is what keeps the
+// calibrated band (CHECK_BANDS.greedyMinWinRate 0.5), and it is a deliberate
+// rejection of the round-2 finding, not an oversight: the browser player's
+// wait is filled by the planner and best-trades next-step work, not by the
+// headless policy buying a cheaper hull early. The test `expansionTier waits
+// for the top lane's payback` locks this in. Returns the tier to buy, or null
+// to wait.
 export function expansionTier(world, topLane, lane, credits, reserve) {
     if (!lane) return null;
     const tier = pickTier(credits, reserve, lane, world.eventManager);

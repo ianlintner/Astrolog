@@ -723,8 +723,14 @@ export class UIManager {
         this.updateExclusiveRouteSelector();
         this.updateAICompetitors();
         this.updateCharter();
-        // A day tick moves credits past tier prices: refresh the shop's
-        // affordability classes here or they go stale until the next purchase.
+    }
+
+    // A day tick moves credits past tier prices: refresh the shop's
+    // affordability classes after any state change (purchase, day tick,
+    // reload) or they go stale until the next click. Kept separate from
+    // updateStats so callers that only need the counters do not rerun the
+    // best-trades comparison twice.
+    refreshShop() {
         this.refreshTierPanel();
     }
 
