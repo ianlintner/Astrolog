@@ -218,19 +218,20 @@ Daily Income = Income per Trip × Trips per Day × (1 + Warehouse Bonus)
 
 You now compete against two AI-controlled corporations:
 
-- **StarCorp Industries** (Medium difficulty)
-- **Galactic Express** (Easy difficulty)
+- **StarCorp Industries** (Medium difficulty, _Hub Contest_): flies Haulers and Liners, settles at your busiest hubs and runs your own lanes against you when they pay
+- **Galactic Express** (Easy difficulty, _Scout Blitz_): flies fast Scouts on short lanes away from your traffic
 
 ### AI Behavior
 
 AI competitors will:
 
-- Build depots in profitable star systems
+- Build depots in profitable star systems, up to six each, whenever their ships need new lanes
 - Purchase warehouses to increase route profitability
-- Buy transport vehicles
+- Save for more freighters, up to one more than they have depots
 - Create trade routes between systems
 - Acquire exclusive trade rights for competitive advantage
-- Chase the player's most profitable visible lanes, raising saturation on them
+- Raise saturation on any lane they share with you (StarCorp seeks yours out, Galactic Express avoids them)
+- Announce a new hub or a move onto one of your lanes with a short notice, at most one every ten days per rival
 - Earn credits from successful trade routes
 
 ### AI Visualization
@@ -238,7 +239,7 @@ AI competitors will:
 - **Orange dashed lines**: StarCorp Industries routes
 - **Magenta dashed lines**: Galactic Express routes
 - **Colored dots**: AI vehicles in transit
-- AI stats displayed in the "AI Competitors" panel
+- AI stats and each rival's strategy displayed in the "AI Competitors" panel
 
 ### Exclusive Trade Rights
 

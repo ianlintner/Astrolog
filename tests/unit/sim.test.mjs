@@ -8,6 +8,8 @@ import {
     EXPRESS_BANDS,
     formatTierMix,
     median,
+    MIN_MEDIAN_RIVAL_DEPOTS,
+    MIN_MEDIAN_RIVAL_VEHICLES,
     parseArgs,
     playCharter,
     simulate,
@@ -145,6 +147,8 @@ const GOOD_GREEDY = {
     earliestWinDay: 80,
     medianFinalCredits: 1000,
     bankruptcies: 0,
+    medianMinRivalDepots: 4,
+    medianMinRivalVehicles: 3,
 };
 
 test('checkReport accepts an in-band report', () => {
@@ -357,6 +361,51 @@ test('the greedy policy buys A only when the reserve and the dispatch type allow
     assert.equal(greedyEventChoice(world), 'A');
     for (let id = 0; id < 6; id++) world.gameState.depots[id] = 1;
     assert.equal(greedyEventChoice(world), 'B');
+});
+
+test('runs report each rival separately, never a pooled depot total', () => {
+    const run = playCharter(5, 'greedy');
+    assert.deepEqual(Object.keys(run.rivalDepotsByCompany).sort(), [
+        'Galactic Express',
+        'StarCorp Industries',
+    ]);
+    assert.equal(run.minRivalDepots, Math.min(...Object.values(run.rivalDepotsByCompany)));
+    assert.equal(run.maxRivalDepots, Math.max(...Object.values(run.rivalDepotsByCompany)));
+    assert.ok(run.minRivalDepots > 2, `min rival depots was ${run.minRivalDepots}`);
+    assert.ok(Number.isInteger(run.rivalIdleVehicles) && run.rivalIdleVehicles >= 0);
+
+    const summary = summarize([run, run]);
+    assert.equal(summary.medianMinRivalDepots, run.minRivalDepots);
+    assert.equal(summary.medianMinRivalVehicles, run.minRivalVehicles);
+    assert.equal(summary.contestedRuns, run.rivalContests > 0 ? 2 : 0);
+    assert.equal(summary.medianMaxRivalDepots, run.maxRivalDepots);
+    assert.equal(summary.medianRivalIdleVehicles, run.rivalIdleVehicles);
+});
+
+test('checkReport requires both rivals to expand on Standard greedy', () => {
+    assert.equal(MIN_MEDIAN_RIVAL_DEPOTS, 3);
+    assert.deepEqual(checkReport(reportWith(GOOD_IDLE, GOOD_GREEDY)), []);
+    const failures = checkReport(
+        reportWith(GOOD_IDLE, { ...GOOD_GREEDY, medianMinRivalDepots: 2 })
+    );
+    assert.equal(failures.length, 1);
+    assert.match(failures[0], /median min 2 depots, need >= 3 for both companies/);
+    // Depots without ships to work them are not growth either.
+    assert.equal(MIN_MEDIAN_RIVAL_VEHICLES, 2);
+    const stalled = checkReport(
+        reportWith(GOOD_IDLE, { ...GOOD_GREEDY, medianMinRivalVehicles: 1 })
+    );
+    assert.equal(stalled.length, 1);
+    assert.match(stalled[0], /median min 1 freighters, need >= 2 for both companies/);
+    // Two depots pooled into six is still a failure.
+    const pooled = checkReport(
+        reportWith(GOOD_IDLE, {
+            ...GOOD_GREEDY,
+            medianMinRivalDepots: 2,
+            medianMaxRivalDepots: 6,
+        })
+    );
+    assert.equal(pooled.length, 1);
 });
 
 test('checkReport evaluates standard and express bands on the default run', () => {

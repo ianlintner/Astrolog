@@ -11,7 +11,7 @@ export function selectedSystemHtml(ctx, sys) {
     const stats = [
         ['Name', sys.name],
         ['Population', `${sys.population}M`],
-        ['Depots', depotCount],
+        ['Depots', depotCount > 0 ? `${depotCount} · enough` : depotCount],
         ['Warehouses', warehouseCount],
         ['Port Slots', `${slotsUsed} / ${slotCount} in use`],
     ]
@@ -40,8 +40,37 @@ export function selectedSystemHtml(ctx, sys) {
     )}${goodsColumn('Imports (Sell)', sys.imports, 'import')}</div>`;
 }
 
+// Every depot rule asks "is there one here?", so a second depot at the same star
+// takes the money and changes nothing. Block the purchase and say why.
+export function depotPurchaseBlock(ctx) {
+    const sys = ctx.selectedSystem;
+    if (!sys || ctx.gameState.getDepotCount(sys.id) === 0) return null;
+    return `You already have a depot at ${sys.name}. Select another star to build one.`;
+}
+
+function syncDepotButton(ctx) {
+    const button = document.getElementById('btn-buy-depot');
+    if (!button) return;
+    const reason = depotPurchaseBlock(ctx);
+    button.disabled = reason !== null;
+
+    // A greyed-out button needs its reason in plain sight: phones have no hover.
+    let note = document.getElementById('depot-note');
+    if (!note) {
+        note = document.createElement('p');
+        note.id = 'depot-note';
+        note.className = 'hint';
+        note.setAttribute('aria-live', 'polite');
+        button.closest('.action-buttons').before(note);
+        button.setAttribute('aria-describedby', note.id);
+    }
+    note.hidden = reason === null;
+    if (note.textContent !== (reason ?? '')) note.textContent = reason ?? '';
+}
+
 export function renderSelectedSystem(ctx) {
     const container = document.getElementById('selected-system');
+    syncDepotButton(ctx);
     if (!ctx.selectedSystem) {
         container.innerHTML = '<p>Click on a star system to select it</p>';
         ctx.bestTradesPanel?.clear();

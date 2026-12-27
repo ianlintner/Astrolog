@@ -5,6 +5,7 @@ import { eventAccessors, fuelCost, tripDays, trueMargin } from './Economy.js';
 import { confirmAction, toast } from './Notify.js';
 import { routeNetPerDay } from './Planner.js';
 import { getTier } from './VehicleTiers.js';
+import { aiStrategyLabel } from './AICompetitor.js';
 
 export function renderRouteList(ctx) {
     const container = document.getElementById('route-list');
@@ -112,17 +113,18 @@ export function renderAICompetitors(ctx) {
         return;
     }
 
-    let html = '';
+    let html = '<p class="hint">Rival Intelligence — live strategies and assets.</p>';
     aiPlayers.forEach((ai) => {
         const depots = ctx.aiCompetitorManager.getAIDepotCount(ai);
         const warehouses = ctx.aiCompetitorManager.getAIWarehouseCount(ai);
         const routes = ctx.aiCompetitorManager.getAIActiveRoutesCount(ai);
+        const idle = ai.vehicles.filter((v) => v.assignedRoute === null).length;
 
         html += `
             <div class="item">
-                <strong>${ai.name}</strong><br>
+                <strong>${ai.name}</strong> <span class="fleet-tier">${aiStrategyLabel(ai.strategy)}</span><br>
                 Credits: ${Math.floor(ai.credits)}cr<br>
-                Vehicles: ${ai.vehicles.length}<br>
+                Vehicles: ${ai.vehicles.length} (${idle} idle)<br>
                 Depots: ${depots}<br>
                 Warehouses: ${warehouses}<br>
                 Routes: ${routes}<br>
