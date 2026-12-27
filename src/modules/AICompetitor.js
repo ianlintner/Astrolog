@@ -143,8 +143,9 @@ export class AICompetitorManager {
         aiPlayer.credits -= tier.cost;
     }
 
-    // Route to price a new freighter against: the rival's own best lane when it
-    // has depots, otherwise the best lane it can see in the player's network.
+    // Route to price a new freighter against: the best lane the rival could
+    // actually work across its depots (shared gate, strategy score), otherwise
+    // the best lane it can see in the player's network.
     // Null is allowed (no candidate yet); pickTier then falls back to cheapest.
     tierCandidateRoute(aiPlayer) {
         const depots = this.getDepotSystemIds(aiPlayer);
@@ -193,8 +194,8 @@ export class AICompetitorManager {
     }
 
     expansionVehicle(aiPlayer) {
-        // Rank candidate lanes with the same affordability gate used when a
-        // vehicle is actually bought, minus the cost of the new depot.
+        // Rank and price candidate lanes with the same affordability gate used
+        // when a vehicle is actually bought, minus the cost of the new depot.
         const afterDepot = {
             ...aiPlayer,
             credits: aiPlayer.credits - BALANCE.depotCost,
@@ -202,55 +203,42 @@ export class AICompetitorManager {
         return this.pickStrategyTier(afterDepot, null) ?? this.cheapestTier();
     }
 
-    // Every affordable lane that connects the rival's depots to one candidate
-    // system, in BOTH directions, through the same routeCandidates gate the
-    // assignment uses. Returns the best direction per good so a new depot is
-    // never priced on a lane the rival cannot actually run.
-    routesTouchingSystem(aiPlayer, depotIds, systemId, vehicle) {
-        const best = new Map();
-        const add = (candidate) => {
-            const key = `${candidate.route.from}>${candidate.route.to}:${candidate.route.good}`;
-            const current = best.get(key);
-            if (!current || candidate.score > current.score) best.set(key, candidate);
-        };
-        for (const depotId of depotIds) {
-            for (const [from, to] of [
-                [depotId, systemId],
-                [systemId, depotId],
-            ]) {
-                for (const candidate of this.routeCandidates(from, to, vehicle, aiPlayer, {
-                    allowUnowned: true,
-                })) {
-                    add(candidate);
-                }
-            }
-        }
-        return [...best.values()];
+    // Idle ships a depot decision must leave room for: the new hub is only
+    // worth buying when the rival already has every owned depot covered by a
+    // ship (vehicles >= depots). Ships that are idle only because the network
+    // is still short of lanes (bootstrap, a worked-out pair) do not block
+    // buying a depot that opens new lanes for them.
+    uncoveredDepots(aiPlayer, depotCount = this.getDepotSystemIds(aiPlayer).length) {
+        return Math.max(0, depotCount - aiPlayer.vehicles.length);
     }
 
-    // A new depot must pay for itself: every candidate system is scored on its
-    // best viable lane (either direction) with the rival's strategy score.
+    // Price of the next depot: the base cost plus a surcharge that grows with
+    // the hubs already owned (BALANCE.aiDepotSurcharge x depot count), so
+    // early bootstrap stays cheap and late expansion needs real surplus.
+    depotPrice(aiPlayer) {
+        const owned = this.getDepotSystemIds(aiPlayer).length;
+        return BALANCE.depotCost + Math.round(BALANCE.aiDepotSurcharge * owned * BALANCE.depotCost);
+    }
+
+    // A system the rival could actually put a depot on: at least one viable,
+    // unblocked, unworked lane (in either direction) joins it to the existing
+    // depots through the shared routeCandidates gate.
     expansionCandidates(aiPlayer, depotIds) {
         const vehicle = this.expansionVehicle(aiPlayer);
+        const owned = depotIds.length ? depotIds : this.getDepotSystemIds(aiPlayer);
         const ranked = [];
         for (const sys of this.starSystemManager.starSystems) {
-            if (depotIds.includes(sys.id)) continue;
+            if (owned.includes(sys.id)) continue;
             let best = null;
-            for (const { route, score } of this.routesTouchingSystem(
-                aiPlayer,
-                depotIds,
-                sys.id,
-                vehicle
-            )) {
-                const strategyScore = this.routeStrategyScore(
-                    aiPlayer,
-                    route,
-                    score,
-                    vehicle.speed
-                );
-                if (!best || strategyScore > best.score) {
+            for (const candidate of this.routeCandidates(null, sys.id, vehicle, aiPlayer, {
+                allowUnowned: true,
+                depotIds: owned,
+            })) {
+                const { route, score } = candidate;
+                const value = this.routeStrategyScore(aiPlayer, route, score, vehicle.speed);
+                if (!best || value > best.score) {
                     best = {
-                        score: strategyScore,
+                        score: value,
                         route,
                         depotId: route.from === sys.id ? route.to : route.from,
                     };
@@ -275,21 +263,8 @@ export class AICompetitorManager {
         return playerLanes.has(laneKey(from, to, good)) || playerLanes.has(laneKey(to, from, good));
     }
 
-    // Best viable lane between two specific systems, or null. Pure query used
-    // by tests and diagnostics; the decision paths go through findBestRoute.
-    routeBetween(fromId, toId, vehicle, aiPlayer = this.aiPlayers[0]) {
-        const options = this.routeCandidates(fromId, toId, vehicle, aiPlayer, {
-            allowUnowned: true,
-        });
-        let best = null;
-        for (const option of options) {
-            if (!best || option.score > best.score) best = option;
-        }
-        return best?.route ?? null;
-    }
-
     evaluateAndBuyInfrastructure(aiPlayer) {
-        const { depotCost, warehouseCost, aiFleetReserve } = BALANCE;
+        const { warehouseCost, aiFleetReserve } = BALANCE;
 
         // A freighter comes first: infrastructure must never consume the fleet budget.
         // The tier choice is the same rule the sim uses, with the fleet reserve held back.
@@ -304,73 +279,64 @@ export class AICompetitorManager {
         // Beyond that, both rivals expand up to BALANCE.aiMaxDepots, but only
         // when they have a freighter per depot to work the new hub.
         const depotIds = this.getDepotSystemIds(aiPlayer);
-        const vehicle = aiPlayer.vehicles[0];
+        const vehicle = aiPlayer.vehicles[0] ?? this.expansionVehicle(aiPlayer);
+        const depotPrice = this.depotPrice(aiPlayer);
         if (
             depotIds.length < BALANCE.aiMaxDepots &&
-            aiPlayer.credits >= aiFleetReserve + depotCost
+            aiPlayer.credits >= aiFleetReserve + depotPrice
         ) {
+            let next = null;
             if (depotIds.length < 2) {
-                const ranked = this.findProfitableSystems();
-                const offset = aiPlayer.id % Math.max(ranked.length, 1);
-                const ordered = ranked.slice(offset).concat(ranked.slice(0, offset));
-                let next = null;
-                if (depotIds.length === 0) {
-                    // The first two depots must actually trade with each other
-                    // in whichever direction pays. Prefer a first system whose
-                    // best partner leaves more than one usable lane between
-                    // them, so the rival has a second lane to grow into; fall
-                    // back to the first viable system when none has headroom.
-                    for (const id of ordered) {
-                        const partner = this.findRoutePartner(id, vehicle, aiPlayer, {
-                            strategy: true,
-                        });
-                        if (partner && (next === null || partner.lanesMulti)) {
-                            next = id;
-                            if (partner.lanesMulti) break;
-                        }
-                    }
-                } else {
-                    const partner = this.findRoutePartner(depotIds[0], vehicle, aiPlayer, {
-                        ownedIds: depotIds,
-                        strategy: true,
-                    });
-                    next = partner?.id ?? null;
+                next = this.bootstrapDepot(aiPlayer, depotIds, vehicle);
+            } else {
+                // Expansion only goes past a working network (every ship is
+                // busy, the same all-clear the fleet check uses), and only
+                // while a spare ship can work the new hub: the expansion
+                // candidate is the same gate assignment uses, so the new
+                // depot brings its own route with it. A rival that has run out
+                // of fresh lanes between its existing depots (and cannot yet
+                // afford a freighter) may still open a hub when it has one
+                // ship per depot.
+                const allShipsBusy = aiPlayer.routes.length === aiPlayer.vehicles.length;
+                const covered = aiPlayer.vehicles.length >= depotIds.length;
+                if (allShipsBusy || (covered && !this.hasUsableRoute(aiPlayer, depotIds, vehicle))) {
+                    const [candidate] = this.expansionCandidates(aiPlayer, depotIds);
+                    if (candidate) next = candidate.id;
                 }
-                if (next !== null && !aiPlayer.depots[next]) {
-                    aiPlayer.depots[next] = 1;
-                    aiPlayer.credits -= depotCost;
-                }
-            } else if (aiPlayer.vehicles.length >= depotIds.length) {
-                const [next] = this.expansionCandidates(aiPlayer, depotIds);
-                if (next && !aiPlayer.depots[next.id]) {
-                    aiPlayer.depots[next.id] = 1;
-                    aiPlayer.credits -= depotCost;
+            }
+            if (next !== null && next !== undefined && !aiPlayer.depots[next]) {
+                aiPlayer.depots[next] = 1;
+                aiPlayer.credits -= depotPrice;
+                if (depotIds.length >= 2) {
                     this.queueAlert(
                         aiPlayer,
-                        `${aiPlayer.name} opened a ${aiStrategyLabel(aiPlayer.strategy)} hub at ${this.systemName(next.id)} (${depotIds.length + 1} depots).`
+                        `${aiPlayer.name} opened a ${aiStrategyLabel(aiPlayer.strategy)} hub at ${this.systemName(next)} (${depotIds.length + 1} depots).`
                     );
                 }
             }
         }
 
-        // Capping the fleet at one spare freighter per depot keeps hubs worked
-        // without the unbounded buying spree that destroyed rival capital.
-        const growth = this.pickStrategyTier(aiPlayer, candidateRoute);
+        // Fleet growth: one spare freighter per depot at most, and only when a
+        // fresh, viable lane exists for it (the same gate as assignment, so a
+        // bought ship is never stranded idle).
         const fleet = this.getDepotSystemIds(aiPlayer);
         const fleetTarget = fleet.length + 1;
-        const fleetBehind = aiPlayer.vehicles.length < fleet.length;
-        // A new freighter must have a lane it can actually work, and it must be
-        // a lane no other own ship is already running (a duplicate would sit
-        // idle); otherwise we just pay upkeep on a permanently idle ship.
-        const growthViable =
-            fleet.length >= 2 && this.hasUsableRoute(aiPlayer, fleet, growth ?? DEFAULT_TIER);
-        if (
-            growth &&
-            growthViable &&
-            aiPlayer.vehicles.length < fleetTarget &&
-            (fleetBehind || this.random.next() < aiPlayer.aggression)
-        ) {
-            this.buyVehicle(aiPlayer, growth.id);
+        const fleetBehind = this.uncoveredDepots(aiPlayer, fleet.length) > 0;
+        const hasIdleShip = aiPlayer.vehicles.some((v) => v.assignedRoute === null);
+        // An idle ship blocks fleet growth unless the network owes it a route
+        // (bootstrap or an outgrown pair): a ship the network cannot employ
+        // today must not be duplicated while it still sits idle. Once every
+        // ship has work, a spare one-per-depot freighter is bought by chance,
+        // scaled by aggression.
+        const wantsShip =
+            aiPlayer.vehicles.length < fleet.length ||
+            (aiPlayer.vehicles.length < fleetTarget &&
+                this.random.next() < aiPlayer.aggression);
+        if (fleet.length >= 2 && (fleetBehind || !hasIdleShip) && wantsShip) {
+            const growth = this.pickStrategyTier(aiPlayer, candidateRoute);
+            if (growth && this.hasUsableRoute(aiPlayer, fleet, growth)) {
+                this.buyVehicle(aiPlayer, growth.id);
+            }
         }
 
         // Warehouses come last, only out of surplus above the fleet reserve.
@@ -421,7 +387,9 @@ export class AICompetitorManager {
         };
         aiPlayer.routes.push(newRoute);
         vehicle.assignedRoute = newRoute.id;
-        if (this.playerLaneHasPair(route.from, route.to, route.good)) {
+        // Same comparison the strategy score uses: a rival working the player's
+        // pair, or the same end markets with the same good, is a contest.
+        if (this.contestWeightForRoute(newRoute) >= 0.5) {
             this.queueAlert(
                 aiPlayer,
                 `${aiPlayer.name} is now contesting your ${this.systemName(route.from)} → ${this.systemName(route.to)} trade lane.`
@@ -508,68 +476,107 @@ export class AICompetitorManager {
     }
 
     // Every rival decision (bootstrap, expansion, fleet growth and assignment)
-    // uses these same gates:
-    //   - both endpoints are owned depots, or (when allowUnowned is set for a
-    //     new hub) at least one endpoint is owned — or the rival owns nothing;
-    //   - no player's or other rival's exclusive right blocks the direction;
-    //   - the lane pays for its fuel at the rival's real (unmodified) margin;
-    //   - dispatch modifiers belong to the player only, never to a rival.
-    routeCandidates(fromId, toId, vehicle, aiPlayer, { allowUnowned = false } = {}) {
-        if (!vehicle || fromId === toId) return [];
-        const from = this.starSystemManager.getSystem(fromId);
-        const to = this.starSystemManager.getSystem(toId);
-        if (!from || !to) return [];
-        const owned = new Set(this.getDepotSystemIds(aiPlayer));
-        if (!allowUnowned) {
-            if (!owned.has(fromId) || !owned.has(toId)) return [];
-        } else if (owned.size > 0 && !owned.has(fromId) && !owned.has(toId)) {
-            // An expansion candidate needs at least one endpoint owned: an
-            // inbound-only lane (new system → owned depot) is as valid as the
-            // outbound one, but a lane touching neither depot is not.
-            return [];
-        }
-        const path = this.starSystemManager.findPath(fromId, toId);
-        if (!path) return [];
-        const warehouseBonus =
-            ((aiPlayer.warehouses[fromId] ?? 0) + (aiPlayer.warehouses[toId] ?? 0)) * 0.1;
-
-        const candidates = [];
-        for (const exp of from.exports) {
-            const imp = to.imports.find((i) => i.id === exp.id);
-            if (!imp || imp.price <= exp.price) continue;
-            if (this.isRightBlocked(fromId, toId, exp.id, aiPlayer)) continue;
-            const route = {
-                from: fromId,
-                to: toId,
-                good: exp.id,
-                path,
-                buyPrice: exp.price,
-                sellPrice: imp.price,
-                profit: imp.price - exp.price,
-                owner: 'rival',
-            };
-            // MarketPressure.margin() applies the player's dispatch modifiers
-            // through its eventManager. Rivals are exempt (Events.applies), so
-            // price their unstamped candidates with the raw market margin only.
-            if (this.marketPressure) {
-                route.effectiveProfit = Math.max(
-                    1,
-                    Math.floor(route.profit * this.marketPressure.factor(route))
-                );
+    // goes through this one gate:
+    //   - both endpoints must be owned depots; for an expansion candidate one
+    //     endpoint may be unowned instead, and the other must be an owned depot
+    //     (or the rival owns nothing yet, during bootstrap);
+    //   - no player's or other rival's exclusive right may block the direction;
+    //   - a lane another own ship already works is not offered unless
+    //     `includeWorked` is set (so a fresh ship never duplicates a lane);
+    //   - the lane must pay for its fuel at the rival's real (unmodified)
+    //     margin; dispatch modifiers belong to the player only.
+    // `fromId === null` with `allowUnowned` lists every viable direction
+    // between the owned depots (or `depotIds`) and one candidate system.
+    routeCandidates(
+        fromId,
+        toId,
+        vehicle,
+        aiPlayer,
+        { allowUnowned = false, includeWorked = false, excludeVehicleId = null, depotIds = null } = {}
+    ) {
+        if (!vehicle) return [];
+        const owned = new Set(
+            depotIds && depotIds.length ? depotIds : this.getDepotSystemIds(aiPlayer)
+        );
+        let pairs;
+        if (fromId === null) {
+            const target = this.starSystemManager.getSystem(toId);
+            if (!target) return [];
+            if (owned.has(toId)) return [];
+            if (!allowUnowned && owned.size === 0) return [];
+            pairs = [];
+            for (const depotId of owned) {
+                pairs.push([depotId, toId], [toId, depotId]);
             }
-            if (netPerTrip(route, vehicle, warehouseBonus) <= 0) continue;
-            candidates.push({ route, score: netPerTrip(route, vehicle, warehouseBonus) });
+            if (owned.size === 0) {
+                for (const sys of this.starSystemManager.starSystems) {
+                    if (sys.id === toId) continue;
+                    pairs.push([sys.id, toId], [toId, sys.id]);
+                }
+            }
+        } else {
+            if (fromId === toId) return [];
+            if (allowUnowned) {
+                if (owned.size > 0 && !owned.has(fromId) && !owned.has(toId)) return [];
+            } else if (!owned.has(fromId) || !owned.has(toId)) {
+                return [];
+            }
+            pairs = [[fromId, toId]];
+        }
+
+        const worked = includeWorked ? new Set() : this.workedLanes(aiPlayer, excludeVehicleId);
+        const candidates = [];
+        for (const [from, to] of pairs) {
+            const fromSys = this.starSystemManager.getSystem(from);
+            const toSys = this.starSystemManager.getSystem(to);
+            if (!fromSys || !toSys) continue;
+            const path = this.starSystemManager.findPath(from, to);
+            if (!path) continue;
+            const warehouseBonus =
+                ((aiPlayer.warehouses[from] ?? 0) + (aiPlayer.warehouses[to] ?? 0)) * 0.1;
+            for (const exp of fromSys.exports) {
+                const imp = toSys.imports.find((i) => i.id === exp.id);
+                if (!imp || imp.price <= exp.price) continue;
+                if (worked.has(laneKey(from, to, exp.id))) continue;
+                if (this.isRightBlocked(from, to, exp.id, aiPlayer)) continue;
+                const route = {
+                    from,
+                    to,
+                    good: exp.id,
+                    path,
+                    buyPrice: exp.price,
+                    sellPrice: imp.price,
+                    profit: imp.price - exp.price,
+                    owner: 'rival',
+                };
+                // MarketPressure.margin() applies the player's dispatch modifiers
+                // through its eventManager. Rivals are exempt (Events.applies), so
+                // price their unstamped candidates with the raw market margin only.
+                if (this.marketPressure) {
+                    route.effectiveProfit = Math.max(
+                        1,
+                        Math.floor(route.profit * this.marketPressure.factor(route))
+                    );
+                }
+                const net = netPerTrip(route, vehicle, warehouseBonus);
+                if (net <= 0) continue;
+                candidates.push({ route, score: net });
+            }
         }
         return candidates;
     }
 
-    // The directional lane-and-good keys a rival's own ships already work.
+    // The lane-and-good keys a rival's own ships already work. The pair is
+    // compared in both directions: one ship on A → B with a good also corners
+    // B → A for that good (the reverse would run the same market pair), so a
+    // second ship must find a different good or a different pair.
     workedLanes(aiPlayer, exceptVehicleId = null) {
         const worked = new Set();
         for (const route of aiPlayer.routes ?? []) {
             if (!route.active) continue;
             if (exceptVehicleId !== null && route.vehicleId === exceptVehicleId) continue;
             worked.add(laneKey(route.from, route.to, route.good));
+            worked.add(laneKey(route.to, route.from, route.good));
         }
         return worked;
     }
@@ -606,14 +613,53 @@ export class AICompetitorManager {
         return false;
     }
 
-    // Shared viability check used by bootstrap, expansion and fleet growth.
-    hasUsableRoute(aiPlayer, systemIds, vehicle = aiPlayer.vehicles[0]) {
+    // Shared viability check used by bootstrap, expansion and fleet growth: a
+    // fresh (not already worked) viable lane must exist across the depots.
+    // The bootstrap pair itself is priced with includeWorked so a newly opened
+    // second depot is proven to trade even before its ship is assigned.
+    hasUsableRoute(aiPlayer, systemIds, vehicle = aiPlayer.vehicles[0], options = {}) {
         if (!vehicle || systemIds.length < 2) return false;
         return systemIds.some((from) =>
             systemIds.some(
-                (to) => from !== to && this.routeCandidates(from, to, vehicle, aiPlayer).length > 0
+                (to) =>
+                    from !== to &&
+                    this.routeCandidates(from, to, vehicle, aiPlayer, options).length > 0
             )
         );
+    }
+
+    // Pick the rival's first two depots under the shared viability gates. The
+    // first depot is the best-ranked system whose best partner leaves a usable
+    // lane (preferring a pair with more than one lane so a second ship has
+    // work); the second is the best partner of the first depot in either
+    // direction, ranked by the same strategy score as every other decision.
+    bootstrapDepot(aiPlayer, depotIds, vehicle) {
+        if (depotIds.length === 1) {
+            const partner = this.findRoutePartner(depotIds[0], vehicle, aiPlayer, {
+                strategy: true,
+            });
+            return partner?.id ?? null;
+        }
+        const ranked = this.findProfitableSystems();
+        const offset = aiPlayer.id % Math.max(ranked.length, 1);
+        const ordered = ranked.slice(offset).concat(ranked.slice(0, offset));
+        // Systems outside the top ten (the old profitability shortlist) are
+        // still candidates: the shared gate, not the shortlist, decides.
+        for (const sys of this.starSystemManager.starSystems) {
+            if (!ordered.includes(sys.id)) ordered.push(sys.id);
+        }
+        let next = null;
+        let nextPartner = null;
+        for (const id of ordered) {
+            const partner = this.findRoutePartner(id, vehicle, aiPlayer, { strategy: true });
+            if (!partner) continue;
+            if (next === null || (partner.lanesMulti && !nextPartner.lanesMulti)) {
+                next = id;
+                nextPartner = partner;
+                if (partner.lanesMulti) break;
+            }
+        }
+        return next;
     }
 
     // Pick the best partner for `fromId` under the shared viability gates.
@@ -629,6 +675,9 @@ export class AICompetitorManager {
         const { candidateIds = null, ownedIds = null, strategy = false } = options;
         const systems = candidateIds ?? this.starSystemManager.starSystems.map((s) => s.id);
         const targets = ownedIds ? [...new Set([...systems, ...ownedIds])] : systems;
+        // A bootstrap pair holds no depots yet: price every direction touching
+        // `fromId` with the candidate as the other endpoint.
+        const probe = { ...aiPlayer, depots: {} };
         let best = null;
         for (const otherId of targets) {
             if (otherId === fromId) continue;
@@ -638,8 +687,9 @@ export class AICompetitorManager {
                 [fromId, otherId],
                 [otherId, fromId],
             ]) {
-                for (const { route, score } of this.routeCandidates(from, to, vehicle, aiPlayer, {
+                for (const { route, score } of this.routeCandidates(from, to, vehicle, probe, {
                     allowUnowned: true,
+                    includeWorked: true,
                 })) {
                     lanes.add(laneKey(route.from, route.to, route.good));
                     const value = strategy
@@ -667,46 +717,74 @@ export class AICompetitorManager {
         return best;
     }
 
-    routeStrategyScore(aiPlayer, route, netPerTripCredits, speed) {
-        const playerLanes = this.playerLaneScores();
-        let traffic = 0;
-        for (const [key, margin] of playerLanes) {
+    // Player traffic touching either endpoint of the candidate lane: the
+    // visible money a hub-contest rival chases (or a scout-blitz rival avoids).
+    // Counted once per player lane, regardless of the good carried.
+    lanesTouching(route) {
+        const reaches = (a, b) =>
+            a === route.from || a === route.to || b === route.from || b === route.to;
+        return [...this.playerLaneScores()].filter(([key]) => {
             const [from, rest] = String(key).split('>');
             const to = rest?.split(':')[0];
-            if (
-                Number(from) === route.from ||
-                Number(to) === route.from ||
-                Number(from) === route.to ||
-                Number(to) === route.to
-            ) {
-                traffic += margin;
-            }
+            return reaches(Number(from), Number(to));
+        });
+    }
+
+    // How close each player lane comes to an exact match of the candidate
+    // (same direction, same good): 1 for the exact lane, less for the reverse
+    // direction or a sibling good on the same pair, 0.25 for a lane that only
+    // touches one endpoint. `contestsPlayerLane` uses the same comparison.
+    contestWeight(route, key) {
+        const match = /^(\d+)>(\d+):(.+)$/.exec(String(key));
+        if (!match) return 0;
+        const [from, to, good] = [Number(match[1]), Number(match[2]), match[3]];
+        const samePair =
+            (from === route.from && to === route.to) || (from === route.to && to === route.from);
+        if (samePair && good === route.good) return from === route.from ? 1 : 0.75;
+        if (samePair) return 0.5;
+        const touches =
+            from === route.from || to === route.from || from === route.to || to === route.to;
+        return touches ? 0.25 : 0;
+    }
+
+    // A rival contests a player lane whenever it works the same pair (either
+    // direction) or the same end markets with the same good. Broader than an
+    // exact lane match so the player actually notices the competition.
+    contestWeightForRoute(route) {
+        let weight = 0;
+        for (const [key] of this.lanesTouching(route)) {
+            weight = Math.max(weight, this.contestWeight(route, key));
         }
-        // Count each player lane once; the loop already includes an exact
-        // endpoint/good match, so no double count is needed here.
+        return weight;
+    }
+
+    routeStrategyScore(aiPlayer, route, netPerTripCredits, speed) {
+        const traffic = this.lanesTouching(route).reduce((sum, [, value]) => sum + value, 0);
+        const contest = this.contestWeightForRoute(route);
         const perDay = netPerTripCredits * tripProgress(route.path, speed);
         const bias = BALANCE.aiPlayerLaneBias;
         if (normalizeAIStrategy(aiPlayer.strategy, 'medium') === 'hub-contest') {
-            // Busy player hubs are worth a moderate premium, but never enough
-            // to make a long, low-yield lane beat a short, profitable one.
-            return perDay + Math.min(traffic, perDay) * bias;
+            // Busy player hubs and lanes the rival already touches are worth a
+            // premium that grows with how directly it contests the player: the
+            // exact lane beats the reverse direction or a sibling good, which
+            // beat a lane that merely ends at a busy hub.
+            const hubPremium = Math.min(perDay, Math.max(perDay * 4, traffic)) * bias;
+            return perDay + hubPremium * (0.25 + 0.75 * contest);
         }
-        // Frontier rivals prefer uncontested short hops: a speed premium
-        // proportional to daily yield, and a traffic penalty capped likewise.
+        // Frontier rivals prefer uncontested short hops: a traffic penalty for
+        // anything near the player, and a speed premium on short paths.
         return (
             perDay -
-            Math.min(traffic, perDay) * bias * 0.5 +
+            Math.min(perDay, Math.max(perDay * 2, traffic)) * bias * contest * 0.5 +
             (1 / route.path.length) * BALANCE.aiFrontierSpeedWeight * perDay
         );
     }
 
-    // Assign the best lane to a ship. A lane another own ship already works
-    // earns less (market pressure) and would duplicate it, so an unworked lane
-    // always wins when one exists; a worked lane is only a fallback for a ship
-    // that would otherwise sit idle. `excludeVehicleId` lets a vehicle's own
-    // current lane count as worked for this query.
+    // Assign the best lane to a ship. routeCandidates already excludes lanes
+    // another own ship works, so a ship only ever duplicates a lane when none
+    // is fresh. `excludeVehicleId` lets a vehicle's own current lane count as
+    // worked for this query.
     findBestRoute(aiPlayer, depotSystems, vehicle, { excludeVehicleId = null } = {}) {
-        const worked = this.workedLanes(aiPlayer, excludeVehicleId);
         let best = null;
         for (const fromId of depotSystems) {
             for (const toId of depotSystems) {
@@ -714,7 +792,8 @@ export class AICompetitorManager {
                     fromId,
                     toId,
                     vehicle,
-                    aiPlayer
+                    aiPlayer,
+                    { excludeVehicleId }
                 )) {
                     const strategyScore = this.routeStrategyScore(
                         aiPlayer,
@@ -722,13 +801,8 @@ export class AICompetitorManager {
                         score,
                         vehicle.speed
                     );
-                    const fresh = !worked.has(laneKey(route.from, route.to, route.good));
-                    if (
-                        !best ||
-                        (fresh && !best.fresh) ||
-                        (fresh === best.fresh && strategyScore > best.score)
-                    ) {
-                        best = { route, score: strategyScore, fresh };
+                    if (!best || strategyScore > best.score) {
+                        best = { route, score: strategyScore };
                     }
                 }
             }

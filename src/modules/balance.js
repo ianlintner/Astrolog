@@ -77,6 +77,11 @@ export const BALANCE = Object.freeze({
     aiMaxDepots: 6,
     aiAlertIntervalDays: 10,
     aiFrontierSpeedWeight: 0.02,
+    // Every depot the rival opens creates real traffic on the shared lanes,
+    // which market pressure charges to the player too. A hub therefore costs
+    // a growing surcharge on top of depotCost (x the number of depots already
+    // owned): the first hubs stay cheap, later ones only open out of surplus.
+    aiDepotSurcharge: 9,
 
     // Charter aliases: the standard charter keeps today's values exactly.
     // Prefer the active definition (charter.definition) in new code.
