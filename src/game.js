@@ -229,6 +229,9 @@ class Game {
                 this.uiManager.updateAll();
                 this.updateDrawerSummary();
             },
+            // Pause on open and resume with a fresh full day on close. This
+            // covers first-run, Help, Escape and gamepad launch paths.
+            onVisibilityChange: () => this.syncDayClock(),
         });
         if (!savedGame && !readOnboarded()) this.welcome.show(this.charter.charterId);
 
@@ -406,10 +409,15 @@ class Game {
         this.routePlanner.startPair(from.id, toId);
     }
 
-    // True while a modal owns the clock: the charter result overlay or a
-    // pending Galactic Dispatch. Both stop the day timer and the visual day.
+    // True while a modal owns the clock: the charter result overlay, a pending
+    // Galactic Dispatch or the welcome/Help modal. All three stop the day timer
+    // and the visual day, so reading the rules never costs charter days.
     isClockPaused() {
-        return !!(this.uiManager?.isCharterOverlayOpen() || this.uiManager?.isEventModalOpen());
+        return !!(
+            this.uiManager?.isCharterOverlayOpen() ||
+            this.uiManager?.isEventModalOpen() ||
+            this.welcome?.isVisible
+        );
     }
 
     startDayClock() {
@@ -451,7 +459,10 @@ class Game {
             if (this.dayTimerPaused !== true || this.dayCycleTimer) {
                 this.dayTimerPaused = true;
                 this.stopDayClock();
-                this.frozenDayProgress = null;
+                // Freeze the visual day at the instant of the pause instead of
+                // waiting for the next animation frame: a modal opened by a day
+                // tick must hold that day's progress even in a frozen clock.
+                this.frozenDayProgress = dayProgress(Date.now(), this.dayStartedAt);
             }
             return;
         }

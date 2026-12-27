@@ -229,7 +229,11 @@ test('core loop: seed, build a route, advance time, save and reset', async ({ pa
     await page.locator('#btn-reset-game').click();
     await expect(page.locator('#confirm-modal')).toBeVisible();
     await page.locator('#confirm-ok').click();
-    await page.waitForFunction(() => window.__astrolog?.gameState?.day === 1);
+    // waitForFunction's default rAF polling stalls under a paused Playwright
+    // clock; use a timer poll so the post-reset reload is observed reliably.
+    await page.waitForFunction(() => window.__astrolog?.gameState?.day === 1, null, {
+        polling: 100,
+    });
     await expect(page.locator('#day')).toHaveText('1');
 
     // The smoke server must survive malformed URL encoding and keep serving.

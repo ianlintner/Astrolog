@@ -170,9 +170,9 @@ button:hover {
 }
 
 button:disabled {
-    background: #111;
-    color: #333;
-    border-color: #333;
+    background: #101810;
+    color: #a8b8a8;
+    border-color: #425442;
     cursor: not-allowed;
 }
 
@@ -268,8 +268,8 @@ button:disabled {
 }
 
 .best-trade-row button:disabled {
-    color: #666;
-    border-color: #444;
+    color: #8fa08f;
+    border-color: #3c503c;
 }
 
 #route-form-advanced summary {
