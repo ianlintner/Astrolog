@@ -20,6 +20,10 @@ import {
     wrap,
 } from './Starfield.js';
 
+// Deep-space backdrop behind the nebula tile and the starfield.
+const BACKDROP_COLOR = '#05070d';
+const NEBULA_OPACITY = 0.7;
+
 export class Renderer {
     constructor(
         canvas,
@@ -63,10 +67,10 @@ export class Renderer {
         this.legendExpanded = !this.touchMode && this.logicalWidth > 600;
 
         this.eventManager = null;
-        this.nebulae = createNebulae(STARFIELD_SEED);
-        this.nebulaCanvas = bakeNebulaCanvas(this.nebulae, this.logicalWidth, this.logicalHeight);
         this.nebulaWidth = this.logicalWidth;
         this.nebulaHeight = this.logicalHeight;
+        this.nebulae = createNebulae(STARFIELD_SEED);
+        this.nebulaCanvas = this.compositeNebulaTile(this.nebulae);
 
         // Procedural art is generated once. Both caches are keyed so panning and
         // zooming never allocate gradients or re-measure label text per frame.
@@ -97,7 +101,7 @@ export class Renderer {
         if (width !== this.nebulaWidth || height !== this.nebulaHeight) {
             this.nebulaWidth = width;
             this.nebulaHeight = height;
-            this.nebulaCanvas = bakeNebulaCanvas(this.nebulae, width, height);
+            this.nebulaCanvas = this.compositeNebulaTile(this.nebulae);
         }
     }
 
@@ -107,9 +111,35 @@ export class Renderer {
 
     // Re-seed the baked gas clouds when a world is regenerated. DOM-free in
     // Node: keep the data, skip the offscreen canvas.
+    // The baked bitmap is a seamless tile, premultiplied into the backdrop's
+    // own colour so every wrapped copy composites like the first: a
+    // translucent blit would darken where wrapped copies overlap and the
+    // parallax scroll would show a seam.
     resetBackdrop(seed) {
         this.nebulae = createNebulae(Number.isFinite(seed) ? seed : STARFIELD_SEED);
-        this.nebulaCanvas = bakeNebulaCanvas(this.nebulae, this.nebulaWidth, this.nebulaHeight);
+        this.nebulaCanvas = this.compositeNebulaTile(this.nebulae);
+    }
+
+    compositeNebulaTile(nebulae) {
+        const tile = bakeNebulaCanvas(nebulae, this.nebulaWidth, this.nebulaHeight);
+        if (!tile || typeof document === 'undefined') return tile;
+        const out = document.createElement('canvas');
+        out.width = tile.width;
+        out.height = tile.height;
+        const ctx = out.getContext('2d');
+        if (!ctx) return tile;
+        // Flatten the tile onto the backdrop colour, then add it back with
+        // 'lighter' at the scene stage. Premultiplying makes every wrapped
+        // copy composite like the first (a translucent blit would darken where
+        // copies overlap and expose the seam as the parallax scrolls).
+        ctx.fillStyle = BACKDROP_COLOR;
+        ctx.fillRect(0, 0, out.width, out.height);
+        ctx.globalCompositeOperation = 'screen';
+        ctx.globalAlpha = NEBULA_OPACITY;
+        ctx.drawImage(tile, 0, 0);
+        ctx.globalAlpha = 1;
+        ctx.globalCompositeOperation = 'source-over';
+        return out;
     }
 
     get width() {
@@ -240,7 +270,7 @@ export class Renderer {
 
         // All drawing below uses CSS pixels; the backing store is DPR-scaled.
         if (this.dpr !== 1) ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-        ctx.fillStyle = '#05070d';
+        ctx.fillStyle = BACKDROP_COLOR;
         ctx.fillRect(0, 0, this.logicalWidth, this.logicalHeight);
 
         this.renderStarfield(ctx);
@@ -275,15 +305,20 @@ export class Renderer {
         if (this.nebulaCanvas) {
             // One baked blit (plus wrapping copies) instead of per-frame
             // gradients; the clouds drift at a fraction of the camera pan.
+            // 'lighter' adds the pre-darkened tile onto the backdrop: wrapped
+            // copies compose identically, so the parallax scroll is seamless.
             const factor = 0.05;
             const offsetX = wrap(-this.camera.x * factor, width || 1);
             const offsetY = wrap(-this.camera.y * factor, height || 1);
+            ctx.save();
+            ctx.globalCompositeOperation = 'lighter';
             ctx.drawImage(this.nebulaCanvas, offsetX, offsetY);
             if (offsetX > 0) ctx.drawImage(this.nebulaCanvas, offsetX - width, offsetY);
             if (offsetY > 0) ctx.drawImage(this.nebulaCanvas, offsetX, offsetY - height);
             if (offsetX > 0 && offsetY > 0) {
                 ctx.drawImage(this.nebulaCanvas, offsetX - width, offsetY - height);
             }
+            ctx.restore();
         }
         for (const layer of layers) {
             const offsetX = wrap(-this.camera.x * layer.factor, tile);
@@ -366,31 +401,45 @@ export class Renderer {
     }
 
     // Draw coalesced readouts in screen space. Floaters from the same system
-    // merge inside 800ms; any remaining glyph boxes (including nearby systems
-    // and age-drifted readouts just outside the window) are pushed apart by a
-    // collision pass so numbers never smear over each other.
+    // merge inside 800ms. Every readout gets a base lane from its system's
+    // rank among live floaters (so simultaneous deliveries at neighbouring
+    // systems never start on the same line), and the age drift adds to that
+    // lane instead of cancelling it. A collision pass using the painted glyph
+    // boxes then guarantees no two numbers smear over each other.
     renderDeliveryFloaters(ctx) {
         const lifetime = 1000;
+        const lane = 18;
         const now = Date.now();
         this.floaters = this.floaters.filter((floater) => now - floater.born < lifetime);
         ctx.save();
         ctx.font = 'bold 13px Courier New';
         ctx.textAlign = 'center';
-        const drawn = this.floaters
-            .map((floater) => {
-                const age = Math.max(0, Math.min(1, (now - floater.born) / lifetime));
-                const point = this.worldToScreen(floater.x, floater.y);
-                const text = `+${Math.floor(floater.amount)} cr`;
-                return {
-                    text,
-                    x: point.x,
-                    y: point.y - 14 - age * 28,
-                    width: ctx.measureText(text).width,
-                    height: 16,
-                    alpha: 1 - age,
-                };
-            })
-            .sort((a, b) => a.y - b.y);
+        const live = this.floaters.map((floater) => {
+            const age = Math.max(0, Math.min(1, (now - floater.born) / lifetime));
+            const point = this.worldToScreen(floater.x, floater.y);
+            const text = `+${Math.floor(floater.amount)} cr`;
+            return {
+                id: floater.id,
+                text,
+                x: point.x,
+                y: point.y - 14 - age * 28,
+                width: ctx.measureText(text).width,
+                height: 16,
+                alpha: 1 - age,
+                born: floater.born,
+            };
+        });
+        // Older floaters first so a newer one takes the lower lane.
+        const order = live
+            .map((glyph, index) => ({ glyph, index }))
+            .sort((a, b) => a.glyph.born - b.glyph.born || a.index - b.index);
+        const nextLane = new Map();
+        for (const { glyph } of order) {
+            const l = nextLane.get(glyph.id) ?? 0;
+            glyph.y += l * lane;
+            nextLane.set(glyph.id, l + 1);
+        }
+        const drawn = [...order].map((entry) => entry.glyph).sort((a, b) => a.y - b.y);
 
         // Settle each glyph below every glyph already placed above it. The
         // pass uses the same boxes fillText paints, so a 16px lane offset can
@@ -812,6 +861,26 @@ export class Renderer {
     // Labels are drawn in screen space so they never scale below 12 px. Below
     // the zoom floor only selected/owned systems keep a label.
     renderLabels(ctx) {
+        for (const label of this.planLabels()) {
+            const box = label.box;
+            const centerX = (box.left + box.right) / 2;
+            ctx.font = `bold ${LABEL_FONT_SIZE}px "Courier New", monospace`;
+            ctx.textAlign = 'center';
+            ctx.fillStyle = 'rgba(3,8,12,0.72)';
+            ctx.fillRect(
+                box.left - 2,
+                box.top - 1,
+                box.right - box.left + 4,
+                box.bottom - box.top + 2
+            );
+            ctx.fillStyle = label.keep ? '#eaffea' : '#a8d9b8';
+            ctx.fillText(label.text, centerX, box.bottom - 2);
+        }
+    }
+
+    // Decide every star label's final painted box. Pure layout (no drawing)
+    // so the toast-avoidance rules can be exercised and tested directly.
+    planLabels() {
         const width = this.logicalWidth;
         const height = this.logicalHeight;
         const toastRects = this.liveToastRects();
@@ -828,16 +897,14 @@ export class Renderer {
         const legend = this.legendHitBox();
         // On a phone every label must clear the toast band; on desktop only
         // excluded ordinary labels and shifted kept labels need to.
-        const labelTop = compact ? Math.max(58, liveToastBottom + 6) : 52;
+        const topInset = compact ? Math.max(58, liveToastBottom + 6) : 52;
         const insets = {
             margin: 4,
-            top: labelTop,
+            top: topInset,
             bottom: legend ? Math.max(0, height - legend.top) + 8 : 8,
         };
-        const maxBottom = Math.max(
-            insets.margin + insets.top,
-            height - insets.margin - insets.bottom
-        );
+        const minTop = insets.margin + insets.top;
+        const maxBottom = Math.max(minTop, height - insets.margin - insets.bottom);
         const candidates = [];
 
         for (const system of this.starSystemManager.starSystems) {
@@ -868,40 +935,23 @@ export class Renderer {
                 insets
             );
 
-            if (!compact && keep) {
-                // Desktop: kept labels normally draw, so move a colliding one
-                // below the toast band rather than hiding it. Only the toasts
-                // that actually overlap the label's column matter; shifting
-                // for a toast elsewhere in the banner would waste vertical
-                // space and push labels off a short canvas.
-                const boxHeight = box.bottom - box.top;
-                let neededTop = insets.margin + insets.top;
-                for (const rect of toastRects) {
-                    if (!boxesOverlap(rect, box, 3)) continue;
-                    neededTop = Math.max(neededTop, rect.bottom + 4);
-                }
-                if (neededTop > insets.margin + insets.top) {
-                    box = {
-                        left: box.left,
-                        top: neededTop,
-                        right: box.right,
-                        bottom: neededTop + boxHeight,
-                    };
-                }
+            if (!compact) {
+                // Desktop: no toast may sit on a label. Kept labels normally
+                // draw, so slide a colliding one down past the toast band
+                // rather than hiding it; ordinary labels simply move too. The
+                // shift is repeated against the UPDATED box: with two or three
+                // stacked toasts, moving below the first can land inside the
+                // second.
+                box = this.clearToasts(box, toastRects, maxBottom);
             }
-
-            // Final painted-bounds gate. When the toast band plus legend leave
-            // too little height, a clamped box can exceed maxBottom or still
-            // touch a toast; dropping it is the only way to keep the no-overlap
-            // promise on a short viewport.
-            const minTop = insets.margin + insets.top;
-            if (
-                box.top < minTop - 0.01 ||
-                box.bottom > maxBottom + 0.01 ||
-                box.bottom <= box.top ||
-                toastRects.some((rect) => boxesOverlap(rect, box, 0))
-            ) {
-                continue;
+            if (toastRects.some((rect) => boxesOverlap(rect, box, 0))) {
+                // Still touching a toast: a seeded scene, or a phone band so
+                // tall that the star's own row is inside it. Labels are
+                // clamped, not hidden, so search outward for the first clear
+                // row inside the insets (down first, then up).
+                const moved = this.nearestClearBox(box, toastRects, minTop, maxBottom);
+                if (!moved) continue;
+                box = moved;
             }
 
             candidates.push({
@@ -914,25 +964,65 @@ export class Renderer {
             });
         }
 
-        ctx.font = `bold ${LABEL_FONT_SIZE}px "Courier New", monospace`;
-        ctx.textAlign = 'center';
-        for (const label of layoutLabels(candidates, {
+        return layoutLabels(candidates, {
             zoom: this.camera.zoom,
             padding: 3,
             excludedRects: compact ? [] : toastRects,
-        })) {
-            const box = label.box;
-            const centerX = (box.left + box.right) / 2;
-            ctx.fillStyle = 'rgba(3,8,12,0.72)';
-            ctx.fillRect(
-                box.left - 2,
-                box.top - 1,
-                box.right - box.left + 4,
-                box.bottom - box.top + 2
-            );
-            ctx.fillStyle = label.keep ? '#eaffea' : '#a8d9b8';
-            ctx.fillText(label.text, centerX, box.bottom - 2);
+        });
+    }
+
+    // Slide `box` straight down until it clears every toast rect, keeping its
+    // columns and size. Stops at `maxBottom`: if the shifted label no longer
+    // fits above the legend/insets, it is returned out of bounds so the caller
+    // drops it rather than painting it over the legend.
+    clearToasts(box, toastRects, maxBottom) {
+        const boxHeight = box.bottom - box.top;
+        let current = box;
+        // Bounded: at most one descent per toast plus one check pass.
+        for (let pass = 0; pass <= toastRects.length; pass++) {
+            let nextTop = -Infinity;
+            for (const rect of toastRects) {
+                if (!boxesOverlap(rect, current, 3)) continue;
+                nextTop = Math.max(nextTop, rect.bottom + 4);
+            }
+            if (!Number.isFinite(nextTop)) break;
+            current = {
+                left: current.left,
+                top: nextTop,
+                right: current.right,
+                bottom: nextTop + boxHeight,
+            };
         }
+        if (current.bottom > maxBottom + 0.01) {
+            return { ...current, bottom: Math.max(current.bottom, maxBottom + 1) };
+        }
+        return current;
+    }
+
+    // First box of the same size and column that clears every toast, searching
+    // the legal rows between `minTop` and `maxBottom`: stay put if already
+    // clear, else the first row below the blocker (preferred), else the last
+    // row above it. Returns null when no legal row exists.
+    nearestClearBox(box, toastRects, minTop, maxBottom) {
+        if (!toastRects.some((rect) => boxesOverlap(rect, box, 0))) return box;
+        const height = box.bottom - box.top;
+        const fit = (top) => {
+            const candidate = { left: box.left, top, right: box.right, bottom: top + height };
+            return toastRects.some((rect) => boxesOverlap(rect, candidate, 0)) ? null : candidate;
+        };
+        const blockerBottom = Math.max(
+            ...toastRects.filter((rect) => boxesOverlap(rect, box, 0)).map((rect) => rect.bottom)
+        );
+        const rows = [
+            Math.max(minTop, blockerBottom),
+            Math.min(maxBottom - height, blockerBottom - height),
+        ];
+        for (const top of rows) {
+            if (top < minTop - 0.01 || top + height > maxBottom + 0.01) continue;
+            const candidate = fit(top);
+            if (candidate) return candidate;
+        }
+        return null;
     }
 
     legendRows() {

@@ -88,6 +88,9 @@ test('kept labels always draw, even when they overlap and zoom is low', () => {
 
 test('excludedRects hide ordinary labels but never kept labels', () => {
     const toast = { left: 80, top: 20, right: 260, bottom: 70 };
+    // `under-toast` is the ONLY label near the toast: it must be skipped
+    // because of excludedRects, not because a kept label happened to sit on
+    // top of it.
     const drawn = layoutLabels(
         [
             candidate('under-toast', 170, 60),
@@ -100,6 +103,16 @@ test('excludedRects hide ordinary labels but never kept labels', () => {
         drawn.map((item) => item.id),
         ['far', 'owned-under-toast']
     );
+
+    // No kept label in the scene: the toast rect alone still excludes.
+    const alone = layoutLabels([candidate('under-toast', 170, 60), candidate('far', 700, 60)], {
+        excludedRects: [toast],
+    });
+    assert.deepEqual(
+        alone.map((item) => item.id),
+        ['far']
+    );
+
     // Omitted excludedRects preserves the original behaviour.
     assert.deepEqual(
         layoutLabels([candidate('a', 170, 60)]).map((item) => item.id),

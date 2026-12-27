@@ -82,48 +82,58 @@ export function createNebulae(seed = STARFIELD_SEED) {
 
 // Bake once onto an offscreen canvas; the renderer blits it each frame instead
 // of allocating radial gradients per frame. Node has no document: return null.
+//
+// The renderer wraps this bitmap as a parallax layer, so it must be a seamless
+// tile. Every cloud is painted from a periodic array: its own position plus
+// the nearest labelled copy on either side (dx, dy in {-1, 0, 1}) only when
+// that copy can reach the tile, and only as far as its radius covers. A cloud
+// crossing the right edge therefore continues at the left edge with the same
+// gradient value at the join, with no fade band.
 export function bakeNebulaCanvas(nebulae, width, height) {
     if (typeof document === 'undefined' || !(width > 0) || !(height > 0)) return null;
+    const w = Math.max(1, Math.ceil(width));
+    const h = Math.max(1, Math.ceil(height));
     const canvas = document.createElement('canvas');
-    canvas.width = Math.ceil(width);
-    canvas.height = Math.ceil(height);
+    canvas.width = w;
+    canvas.height = h;
     const ctx = canvas.getContext('2d');
     if (!ctx) return null;
+    // Paint the cloud on a torus: every one-tile copy that can reach the tile.
+    // For x in [0, w) the copy at dx = -w, 0 or +w is the only candidate, so
+    // each pixel inside a cloud's reach gets exactly ONE gradient sample (no
+    // overlap darkening, no alpha pile-up), and the value at x = 0 continues
+    // the value at x = w - 1. The result is seamless when blitted 1:1 as a
+    // wrapped tile; it is not meant to be resampled to another size.
     for (const cloud of nebulae) {
-        const cx = cloud.x * canvas.width;
-        const cy = cloud.y * canvas.height;
-        const radius = cloud.radius * Math.min(canvas.width, canvas.height) * 2;
-        // Paint nine copies (the primary plus each one-tile neighbour). The
-        // parallax layer wraps this bitmap, so a cloud clipped at an edge must
-        // continue on the opposite edge; otherwise the seam shows as a hard
-        // RGB jump when the two halves are placed side by side.
-        for (const dx of [-canvas.width, 0, canvas.width]) {
-            for (const dy of [-canvas.height, 0, canvas.height]) {
-                paintCloud(ctx, cx + dx, cy + dy, radius, cloud);
+        const extremes = cloudExtents(cloud, w, h);
+        for (const dx of [-w, 0, w]) {
+            for (const dy of [-h, 0, h]) {
+                const cx = extremes.centerX + dx;
+                const cy = extremes.centerY + dy;
+                // Copy centre must be within one radius of the tile in the
+                // local scaled frame; the axis-aligned reach is conservative.
+                if (cx + extremes.halfX < 0 || cx - extremes.halfX > w) continue;
+                if (cy + extremes.halfY < 0 || cy - extremes.halfY > h) continue;
+                paintCloud(ctx, cx, cy, extremes.radius, cloud);
             }
         }
     }
-    // Even with wrapped copies, the sampled column just inside an edge can
-    // differ slightly because of gradient anti-aliasing. Fade the tile's
-    // perimeter to transparent so both sides of a wrap meet at exactly zero.
-    const fade = Math.max(16, Math.min(64, canvas.width * 0.1, canvas.height * 0.1));
-    ctx.globalCompositeOperation = 'destination-in';
-    const fadeX = ctx.createLinearGradient(0, 0, canvas.width, 0);
-    fadeX.addColorStop(0, 'rgba(0,0,0,0)');
-    fadeX.addColorStop(fade / canvas.width, 'rgba(0,0,0,1)');
-    fadeX.addColorStop(1 - fade / canvas.width, 'rgba(0,0,0,1)');
-    fadeX.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = fadeX;
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    const fadeY = ctx.createLinearGradient(0, 0, 0, canvas.height);
-    fadeY.addColorStop(0, 'rgba(0,0,0,0)');
-    fadeY.addColorStop(fade / canvas.height, 'rgba(0,0,0,1)');
-    fadeY.addColorStop(1 - fade / canvas.height, 'rgba(0,0,0,1)');
-    fadeY.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = fadeY;
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.globalCompositeOperation = 'source-over';
     return canvas;
+}
+
+// Axis-aligned reach of one rotated, scaled cloud so copies are only painted
+// when they can overlap the tile.
+export function cloudExtents(cloud, width, height) {
+    const radius = cloud.radius * Math.min(width, height) * 2;
+    const cos = Math.abs(Math.cos(cloud.rotation));
+    const sin = Math.abs(Math.sin(cloud.rotation));
+    return {
+        centerX: cloud.x * width,
+        centerY: cloud.y * height,
+        radius,
+        halfX: radius * Math.max(cos, sin * cloud.aspect),
+        halfY: radius * Math.max(sin, cos * cloud.aspect),
+    };
 }
 
 function paintCloud(ctx, cx, cy, radius, cloud) {

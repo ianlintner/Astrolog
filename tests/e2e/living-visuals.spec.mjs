@@ -326,9 +326,10 @@ test('AS-LIVING: map art, beacons, coalesced floaters and toast-safe labels at 1
     expect(floater.coalesced).toBe(3);
     expect(floater.total).toBeGreaterThanOrEqual(3);
 
-    // Drawn glyph bounds, not queue length: an 800ms-gap at one system and
-    // simultaneous deliveries at neighbouring systems must not overlap.
-    const glyphs = await page.evaluate(() => {
+    // Drawn glyph bounds, not queue length: two deliveries at one system
+    // 800ms apart (just outside the coalesce window) and simultaneous
+    // deliveries at neighbouring systems must none of them overlap.
+    const glyphCases = await page.evaluate(() => {
         const game = window.__astrolog;
         const renderer = game.renderer;
         const ctx = renderer.ctx;
@@ -336,35 +337,69 @@ test('AS-LIVING: map art, beacons, coalesced floaters and toast-safe labels at 1
         const origin = systems.find((s) => game.gameState.getDepotCount(s.id) > 0);
         const neighbour = systems[origin.id + 1];
         const now = Date.now();
-        renderer.floaters = [
-            { id: origin.id, x: origin.x, y: origin.y, amount: 30, born: now - 799, count: 1 },
-            { id: origin.id, x: origin.x, y: origin.y, amount: 35, born: now - 5, count: 1 },
-            { id: neighbour.id, x: neighbour.x, y: neighbour.y, amount: 40, born: now, count: 1 },
+        const cases = [
+            [
+                { id: origin.id, x: origin.x, y: origin.y, amount: 30, born: now - 800, count: 1 },
+                { id: origin.id, x: origin.x, y: origin.y, amount: 35, born: now, count: 1 },
+            ],
+            [
+                { id: origin.id, x: origin.x, y: origin.y, amount: 40, born: now, count: 1 },
+                {
+                    id: neighbour.id,
+                    x: neighbour.x,
+                    y: neighbour.y,
+                    amount: 55,
+                    born: now,
+                    count: 1,
+                },
+            ],
+            [
+                { id: origin.id, x: origin.x, y: origin.y, amount: 30, born: now - 799, count: 1 },
+                { id: origin.id, x: origin.x, y: origin.y, amount: 35, born: now - 5, count: 1 },
+                {
+                    id: neighbour.id,
+                    x: neighbour.x,
+                    y: neighbour.y,
+                    amount: 40,
+                    born: now,
+                    count: 1,
+                },
+            ],
         ];
-        const boxes = [];
-        const fillText = ctx.fillText.bind(ctx);
-        ctx.fillText = (text, x, y, ...rest) => {
-            const width = ctx.measureText(text).width;
-            boxes.push({ left: x - width / 2, right: x + width / 2, top: y - 16, bottom: y + 3 });
-            return fillText(text, x, y, ...rest);
-        };
-        try {
-            renderer.renderDeliveryFloaters(ctx);
-        } finally {
-            ctx.fillText = fillText;
-        }
         const hit = (a, b) =>
             a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
-        let collisions = 0;
-        for (let i = 0; i < boxes.length; i++) {
-            for (let j = i + 1; j < boxes.length; j++) {
-                if (hit(boxes[i], boxes[j])) collisions++;
+        return cases.map((floaters) => {
+            renderer.floaters = floaters;
+            const boxes = [];
+            const fillText = ctx.fillText.bind(ctx);
+            ctx.fillText = (text, x, y, ...rest) => {
+                const width = ctx.measureText(text).width;
+                boxes.push({
+                    left: x - width / 2,
+                    right: x + width / 2,
+                    top: y - 16,
+                    bottom: y + 3,
+                });
+                return fillText(text, x, y, ...rest);
+            };
+            try {
+                renderer.renderDeliveryFloaters(ctx);
+            } finally {
+                ctx.fillText = fillText;
             }
-        }
-        return { boxes: boxes.length, collisions };
+            let collisions = 0;
+            for (let i = 0; i < boxes.length; i++) {
+                for (let j = i + 1; j < boxes.length; j++) {
+                    if (hit(boxes[i], boxes[j])) collisions++;
+                }
+            }
+            return { boxes: boxes.length, collisions };
+        });
     });
-    expect(glyphs.boxes).toBe(3);
-    expect(glyphs.collisions, 'floater glyphs must never overlap').toBe(0);
+    expect(glyphCases.map((item) => item.boxes)).toEqual([2, 2, 3]);
+    for (const item of glyphCases) {
+        expect(item.collisions, 'floater glyphs must never overlap').toBe(0);
+    }
 
     // Fire toasts and verify the actually drawn label plates clear them.
     await page.evaluate(async () => {
@@ -419,9 +454,94 @@ test('AS-LIVING: map art, beacons, coalesced floaters and toast-safe labels at 1
     expect(overlap.plates).toBeGreaterThan(0);
     expect(overlap.collisions, 'no label plate may overlap a live toast').toBe(0);
 
-    await page.clock.runFor(1200);
+    // Capture while the coalesced floater is still alive (lifetime 1000 ms):
+    // advance just enough for the toasts to settle in, never past the expiry.
+    await page.clock.runFor(300);
     await shot(page, 'living-map-1280.png');
     expect(errors, `console errors: ${errors.join('; ')}`).toEqual([]);
+});
+
+// Regression: a kept (selected/owned) label under stacked one-line toasts on
+// a normal desktop frame must shift below the WHOLE toast stack and still
+// draw. Testing each toast against the original box lands the label inside
+// the next toast and then drops it.
+test('AS-LIVING: a kept label under stacked toasts shifts below the stack and still draws', async ({
+    page,
+}) => {
+    await page.clock.install();
+    await page.goto(URL);
+    await page.waitForFunction(
+        () => window.__astrolog?.starSystemManager?.starSystems?.length === 100
+    );
+    await freezeClock(page);
+    const welcome = page.locator('#welcome-modal');
+    if (await welcome.isVisible()) await welcome.locator('.start-button').click();
+    await expect(welcome).toBeHidden();
+
+    await page.evaluate(async () => {
+        const { toast } = await import('/astrolog/src/modules/Notify.js');
+        toast('Cargo delivered', 'success', 9000);
+        toast('Storm nearby', 'error', 9000);
+        toast('Charter ready', 'info', 9000);
+    });
+    await expect(page.locator('#toasts .toast:not(.toast-leaving)')).toHaveCount(3);
+
+    const result = await page.evaluate(() => {
+        const renderer = window.__astrolog.renderer;
+        const ctx = renderer.ctx;
+        const canvasRect = renderer.canvas.getBoundingClientRect();
+        const toasts = [...document.querySelectorAll('#toasts .toast:not(.toast-leaving)')].map(
+            (node) => {
+                const r = node.getBoundingClientRect();
+                return {
+                    left: r.left - canvasRect.left,
+                    top: r.top - canvasRect.top,
+                    right: r.right - canvasRect.left,
+                    bottom: r.bottom - canvasRect.top,
+                };
+            }
+        );
+        const stackBottom = Math.max(...toasts.map((rect) => rect.bottom));
+        // Put the selected star's label inside every toast's column and inside
+        // one of them, at the top of the map.
+        renderer.zoomCamera(1, null);
+        const world = renderer.screenToWorld(120, 60);
+        const selected = {
+            id: 9999,
+            name: 'Selected Star',
+            x: world.x,
+            y: world.y,
+            exports: [],
+        };
+        renderer.setSelectedSystem(selected);
+        const original = renderer.starSystemManager.starSystems;
+        renderer.starSystemManager.starSystems = [selected];
+        let found = null;
+        try {
+            const planned = renderer.planLabels();
+            found = planned.find((label) => label.id === 9999) ?? null;
+        } finally {
+            renderer.starSystemManager.starSystems = original;
+            renderer.setSelectedSystem(null);
+        }
+        const hit = (a, b) =>
+            a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+        return {
+            toasts: toasts.length,
+            stackBottom,
+            found: Boolean(found),
+            box: found?.box ?? null,
+            collisions: found ? toasts.filter((rect) => hit(found.box, rect)).length : -1,
+            insideFrame: found ? found.box.bottom <= renderer.height && found.box.top >= 0 : false,
+        };
+    });
+    expect(result.toasts).toBe(3);
+    expect(result.found, 'the kept label must still be drawn under stacked toasts').toBe(true);
+    expect(result.collisions, 'the shifted kept label must clear every toast').toBe(0);
+    expect(result.box.top, 'kept label sits below the whole toast stack').toBeGreaterThanOrEqual(
+        result.stackBottom
+    );
+    expect(result.insideFrame).toBe(true);
 });
 
 // The toast/label contract must hold at short desktop frames and when a
@@ -505,6 +625,14 @@ for (const viewport of [
         expect(result.viewportWidth).toBe(viewport.width);
         expect(result.collisions, 'no drawn label may touch a live toast').toBe(0);
         expect(result.outside, 'every drawn label stays on the canvas').toBe(0);
+        // Below the CSS phone breakpoint the map is full-width and the toast
+        // band is only a few lines tall, so labels must still be drawn. On a
+        // wider viewport the desktop panel takes most of the width and the
+        // three wrapped toasts can leave no legal spot at all: the contract
+        // then allows zero labels (no overlap beats coverage).
+        if (viewport.width <= 600) {
+            expect(result.plates, 'phone layout keeps labels under the band').toBeGreaterThan(0);
+        }
 
         if (viewport.width === 900) {
             // The review's desktop-window-with-narrow-canvas case: the canvas
@@ -546,10 +674,12 @@ for (const viewport of [
                     toasts: plates.filter((p) => toasts.some((t) => hit(p, t))).length,
                     legend: plates.filter((p) => hit(p, legend)).length,
                     outside: plates.filter((p) => p.right > 553 || p.bottom > 345).length,
+                    plates: plates.length,
                     viewportWidth: window.innerWidth,
                 };
             });
             expect(narrow.viewportWidth).toBe(900);
+            expect(narrow.plates, 'labels still draw on the narrow canvas').toBeGreaterThan(0);
             expect(narrow.toasts, 'narrow canvas still uses desktop toast rules').toBe(0);
             expect(narrow.legend, 'labels must not cover the legend').toBe(0);
             expect(narrow.outside, 'labels stay inside the narrow canvas').toBe(0);
