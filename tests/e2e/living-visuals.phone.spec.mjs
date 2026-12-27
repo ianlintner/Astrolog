@@ -84,6 +84,8 @@ test('AS-LIVING phone: live toasts never overlap drawn star labels', async ({ pa
     expect(inspected.nebulae).toBeGreaterThanOrEqual(3);
     expect(inspected.baked).toBe(true);
 
+    await shot(page, 'living-map-390.png');
+
     // With no live toast, the phone band returns to the original 58px inset.
     await page.evaluate(() => document.getElementById('toasts').replaceChildren());
     const emptyInset = await page.evaluate(() => {
@@ -94,7 +96,8 @@ test('AS-LIVING phone: live toasts never overlap drawn star labels', async ({ pa
         const plates = [];
         const original = ctx.fillRect.bind(ctx);
         ctx.fillRect = (x, y, w, h) => {
-            if (String(ctx.fillStyle).replace(/\s/g, '') === 'rgba(3,8,12,0.72)') plates.push({ top: y, bottom: y + h });
+            if (String(ctx.fillStyle).replace(/\s/g, '') === 'rgba(3,8,12,0.72)')
+                plates.push({ top: y, bottom: y + h });
             original(x, y, w, h);
         };
         try {
@@ -107,6 +110,5 @@ test('AS-LIVING phone: live toasts never overlap drawn star labels', async ({ pa
     });
     expect(emptyInset).toBeGreaterThanOrEqual(58);
 
-    await shot(page, 'living-map-390.png');
     expect(errors, `console errors: ${errors.join('; ')}`).toEqual([]);
 });
