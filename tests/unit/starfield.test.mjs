@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
     bakeNebulaCanvas,
+    cloudExtents,
     createNebulae,
     createStarfield,
     hexToRgba,
@@ -64,6 +65,48 @@ test('nebulae are deterministic, bounded, low-alpha and three or four in count',
 test('bakeNebulaCanvas is a no-op without a DOM (Node unit tests)', () => {
     assert.equal(bakeNebulaCanvas(createNebulae(42), 1280, 720), null);
     assert.equal(bakeNebulaCanvas([], 0, 0), null);
+});
+
+test('cloudExtents bounds the rotated ellipse it culls wrapped copies with', () => {
+    // Every point of the painted ellipse (semi-axes radius along local x and
+    // radius * aspect along local y, rotated by `rotation`) must lie within
+    // the axis-aligned reach, otherwise the torus bake culls a copy that
+    // actually touches the tile and clips the cloud at the wrap seam.
+    for (const seed of [0, 1, 8, 42, 20261201]) {
+        for (const [width, height] of [
+            [1280, 720],
+            [900, 342],
+            [390, 844],
+            [360, 94],
+        ]) {
+            for (const cloud of createNebulae(seed)) {
+                const e = cloudExtents(cloud, width, height);
+                assert.ok(Number.isFinite(e.halfX) && e.halfX > 0);
+                assert.ok(Number.isFinite(e.halfY) && e.halfY > 0);
+                assert.ok(e.halfX >= e.radius * Math.min(1, cloud.aspect) - 1e-6);
+                assert.ok(e.halfY >= e.radius * Math.min(1, cloud.aspect) - 1e-6);
+                const a = e.radius;
+                const b = e.radius * cloud.aspect;
+                const cos = Math.cos(cloud.rotation);
+                const sin = Math.sin(cloud.rotation);
+                for (let i = 0; i < 72; i++) {
+                    const t = (i / 72) * Math.PI * 2;
+                    const lx = a * Math.cos(t);
+                    const ly = b * Math.sin(t);
+                    const dx = lx * cos - ly * sin;
+                    const dy = lx * sin + ly * cos;
+                    assert.ok(
+                        Math.abs(dx) <= e.halfX + 1e-6,
+                        `seed ${seed} ${width}x${height}: x reach ${Math.abs(dx)} > ${e.halfX}`
+                    );
+                    assert.ok(
+                        Math.abs(dy) <= e.halfY + 1e-6,
+                        `seed ${seed} ${width}x${height}: y reach ${Math.abs(dy)} > ${e.halfY}`
+                    );
+                }
+            }
+        }
+    }
 });
 
 test('wrap handles negative camera offsets', () => {

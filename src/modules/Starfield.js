@@ -127,12 +127,17 @@ export function cloudExtents(cloud, width, height) {
     const radius = cloud.radius * Math.min(width, height) * 2;
     const cos = Math.abs(Math.cos(cloud.rotation));
     const sin = Math.abs(Math.sin(cloud.rotation));
+    const aspect = cloud.aspect;
+    // Exact half-extents of the rotated ellipse (semi-axes `radius` along the
+    // local x axis and `radius * aspect` along local y): the support function
+    // of an ellipse is sqrt((a cos)^2 + (b sin)^2), not max(...), which would
+    // under-estimate reach and cull a wrapped copy that DOES touch the tile.
     return {
         centerX: cloud.x * width,
         centerY: cloud.y * height,
         radius,
-        halfX: radius * Math.max(cos, sin * cloud.aspect),
-        halfY: radius * Math.max(sin, cos * cloud.aspect),
+        halfX: radius * Math.hypot(cos, aspect * sin),
+        halfY: radius * Math.hypot(sin, aspect * cos),
     };
 }
 

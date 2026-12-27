@@ -113,6 +113,17 @@ test('excludedRects hide ordinary labels but never kept labels', () => {
         ['far']
     );
 
+    // Kept labels always draw (contract: they are what the player is looking
+    // at); only ordinary labels are filtered by excludedRects. The renderer
+    // guarantees kept boxes never sit on a toast before they get here.
+    const keptOnly = layoutLabels([candidate('kept-in-toast', 170, 60, true)], {
+        excludedRects: [toast],
+    });
+    assert.deepEqual(
+        keptOnly.map((item) => item.id),
+        ['kept-in-toast']
+    );
+
     // Omitted excludedRects preserves the original behaviour.
     assert.deepEqual(
         layoutLabels([candidate('a', 170, 60)]).map((item) => item.id),

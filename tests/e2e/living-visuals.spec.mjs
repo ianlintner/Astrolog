@@ -326,9 +326,10 @@ test('AS-LIVING: map art, beacons, coalesced floaters and toast-safe labels at 1
     expect(floater.coalesced).toBe(3);
     expect(floater.total).toBeGreaterThanOrEqual(3);
 
-    // Drawn glyph bounds, not queue length: two deliveries at one system
-    // 800ms apart (just outside the coalesce window) and simultaneous
-    // deliveries at neighbouring systems must none of them overlap.
+    // Drawn glyph bounds, not queue length. Three independent scenes:
+    // (1) two deliveries at one system 800ms apart (just outside the coalesce
+    // window), (2) simultaneous deliveries at neighbouring systems,
+    // (3) three near-simultaneous readouts at one system (age-lane drift).
     const glyphCases = await page.evaluate(() => {
         const game = window.__astrolog;
         const renderer = game.renderer;
@@ -526,13 +527,16 @@ test('AS-LIVING: a kept label under stacked toasts shifts below the stack and st
         }
         const hit = (a, b) =>
             a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+        const legend = renderer.legendHitBox();
         return {
             toasts: toasts.length,
             stackBottom,
+            legend,
             found: Boolean(found),
             box: found?.box ?? null,
             collisions: found ? toasts.filter((rect) => hit(found.box, rect)).length : -1,
             insideFrame: found ? found.box.bottom <= renderer.height && found.box.top >= 0 : false,
+            legendHits: found ? (legend ? (hit(found.box, legend) ? 1 : 0) : 0) : 0,
         };
     });
     expect(result.toasts).toBe(3);
@@ -542,12 +546,95 @@ test('AS-LIVING: a kept label under stacked toasts shifts below the stack and st
         result.stackBottom
     );
     expect(result.insideFrame).toBe(true);
+    expect(result.legendHits, 'the shifted kept label must clear the legend').toBe(0);
+});
+
+// Regression: on a frame too short for the stack of toasts, the kept label is
+// DROPPED rather than painted below the legend/HUD inset or off the canvas.
+test('AS-LIVING: an overshooting kept label is dropped instead of painted over the legend', async ({
+    page,
+}) => {
+    await page.clock.install();
+    await page.setViewportSize({ width: 1280, height: 180 });
+    await page.goto(URL);
+    await page.waitForFunction(
+        () => window.__astrolog?.starSystemManager?.starSystems?.length === 100
+    );
+    await freezeClock(page);
+    const welcome = page.locator('#welcome-modal');
+    if (await welcome.isVisible()) await welcome.locator('.start-button').click();
+    await expect(welcome).toBeHidden();
+
+    await page.evaluate(async () => {
+        const { toast } = await import('/astrolog/src/modules/Notify.js');
+        toast('Cargo delivered', 'success', 9000);
+        toast('Storm nearby', 'error', 9000);
+        toast('Charter ready', 'info', 9000);
+    });
+    await expect(page.locator('#toasts .toast:not(.toast-leaving)')).toHaveCount(3);
+
+    const result = await page.evaluate(() => {
+        const renderer = window.__astrolog.renderer;
+        const ctx = renderer.ctx;
+        const canvasRect = renderer.canvas.getBoundingClientRect();
+        const toasts = [...document.querySelectorAll('#toasts .toast:not(.toast-leaving)')].map(
+            (node) => {
+                const r = node.getBoundingClientRect();
+                return {
+                    left: r.left - canvasRect.left,
+                    top: r.top - canvasRect.top,
+                    right: r.right - canvasRect.left,
+                    bottom: r.bottom - canvasRect.top,
+                };
+            }
+        );
+        const world = renderer.screenToWorld(120, 60);
+        const selected = { id: 9998, name: 'Short Frame', x: world.x, y: world.y, exports: [] };
+        renderer.setSelectedSystem(selected);
+        const original = renderer.starSystemManager.starSystems;
+        renderer.starSystemManager.starSystems = [selected];
+        let planned = [];
+        try {
+            planned = renderer.planLabels();
+        } finally {
+            renderer.starSystemManager.starSystems = original;
+            renderer.setSelectedSystem(null);
+        }
+        const plates = [];
+        const fillRect = ctx.fillRect.bind(ctx);
+        ctx.fillRect = (x, y, w, h) => {
+            if (String(ctx.fillStyle).replace(/\s/g, '') === 'rgba(3,8,12,0.72)') {
+                plates.push({ left: x, top: y, right: x + w, bottom: y + h });
+            }
+            return fillRect(x, y, w, h);
+        };
+        try {
+            renderer.renderLabels(ctx);
+        } finally {
+            ctx.fillRect = fillRect;
+        }
+        const hit = (a, b) =>
+            a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+        const legend = renderer.legendHitBox();
+        return {
+            planned: planned.length,
+            legendHits: plates.filter((p) => (legend ? hit(p, legend) : false)).length,
+            toastHits: plates.filter((p) => toasts.some((t) => hit(p, t))).length,
+            offCanvas: plates.filter((p) => p.bottom > renderer.height + 1 || p.top < -1).length,
+        };
+    });
+    expect(result.planned, 'no label fits between the toasts and the legend').toBe(0);
+    expect(result.legendHits, 'nothing is painted over the legend').toBe(0);
+    expect(result.toastHits, 'nothing is painted over a toast').toBe(0);
+    expect(result.offCanvas, 'nothing is painted off the canvas').toBe(0);
 });
 
 // The toast/label contract must hold at short desktop frames and when a
 // desktop window holds a narrow canvas: the viewport (not the canvas) decides
 // which toast layout applies.
 for (const viewport of [
+    { width: 1280, height: 180 },
+    { width: 360, height: 150 },
     { width: 1280, height: 260 },
     { width: 900, height: 342 },
     { width: 382, height: 280 },
@@ -625,13 +712,13 @@ for (const viewport of [
         expect(result.viewportWidth).toBe(viewport.width);
         expect(result.collisions, 'no drawn label may touch a live toast').toBe(0);
         expect(result.outside, 'every drawn label stays on the canvas').toBe(0);
-        // Below the CSS phone breakpoint the map is full-width and the toast
-        // band is only a few lines tall, so labels must still be drawn. On a
-        // wider viewport the desktop panel takes most of the width and the
-        // three wrapped toasts can leave no legal spot at all: the contract
-        // then allows zero labels (no overlap beats coverage).
-        if (viewport.width <= 600) {
-            expect(result.plates, 'phone layout keeps labels under the band').toBeGreaterThan(0);
+        // Labels are dropped rather than painted outside the legal band (the
+        // no-overlap gate above is the contract). Only the phone layout
+        // (390x844 class) is guaranteed to have room for a label under the
+        // band; short desktop frames may legitimately show that many toasts
+        // and no labels at all.
+        if (viewport.width <= 600 && viewport.height >= 700) {
+            expect(result.plates, 'a label survives inside the legal band').toBeGreaterThan(0);
         }
 
         if (viewport.width === 900) {
@@ -679,6 +766,51 @@ for (const viewport of [
                 };
             });
             expect(narrow.viewportWidth).toBe(900);
+            // Short frames: no drawn plate may ever sit over the legend/HUD
+            // inset or below the canvas, even when the toasts leave no room.
+            const shortFrame = await page.evaluate(() => {
+                const renderer = window.__astrolog.renderer;
+                const ctx = renderer.ctx;
+                const canvasRect = renderer.canvas.getBoundingClientRect();
+                const toasts = [
+                    ...document.querySelectorAll('#toasts .toast:not(.toast-leaving)'),
+                ].map((node) => {
+                    const r = node.getBoundingClientRect();
+                    return {
+                        left: r.left - canvasRect.left,
+                        top: r.top - canvasRect.top,
+                        right: r.right - canvasRect.left,
+                        bottom: r.bottom - canvasRect.top,
+                    };
+                });
+                const legend = renderer.legendHitBox();
+                const plates = [];
+                const original = ctx.fillRect.bind(ctx);
+                ctx.fillRect = (x, y, w, h) => {
+                    if (String(ctx.fillStyle).replace(/\s/g, '') === 'rgba(3,8,12,0.72)') {
+                        plates.push({ left: x, top: y, right: x + w, bottom: y + h });
+                    }
+                    return original(x, y, w, h);
+                };
+                try {
+                    renderer.renderLabels(ctx);
+                } finally {
+                    ctx.fillRect = original;
+                }
+                const hit = (a, b) =>
+                    a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+                return {
+                    plates: plates.length,
+                    legend: legend ? plates.filter((p) => hit(p, legend)).length : 0,
+                    below: plates.filter((p) => p.bottom > renderer.height + 1 || p.top < -1)
+                        .length,
+                    toasts: plates.filter((p) => toasts.some((t) => hit(p, t))).length,
+                };
+            });
+            expect(shortFrame.legend, 'no label may be painted over the legend').toBe(0);
+            expect(shortFrame.below, 'no label may be painted off the canvas').toBe(0);
+            expect(shortFrame.toasts, 'no label may be painted over a live toast').toBe(0);
+
             expect(narrow.plates, 'labels still draw on the narrow canvas').toBeGreaterThan(0);
             expect(narrow.toasts, 'narrow canvas still uses desktop toast rules').toBe(0);
             expect(narrow.legend, 'labels must not cover the legend').toBe(0);

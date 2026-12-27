@@ -941,17 +941,28 @@ export class Renderer {
                 // rather than hiding it; ordinary labels simply move too. The
                 // shift is repeated against the UPDATED box: with two or three
                 // stacked toasts, moving below the first can land inside the
-                // second.
-                box = this.clearToasts(box, toastRects, maxBottom);
+                // second. A box that would end up below the legend/HUD is
+                // dropped by the final gate; it is never silently moved to a
+                // different spot.
+                box = this.clearToasts(box, toastRects);
             }
             if (toastRects.some((rect) => boxesOverlap(rect, box, 0))) {
-                // Still touching a toast: a seeded scene, or a phone band so
-                // tall that the star's own row is inside it. Labels are
-                // clamped, not hidden, so search outward for the first clear
-                // row inside the insets (down first, then up).
+                // Still touching a toast (a seeded scene, or a phone band so
+                // tall that the star's own row is inside it): labels are
+                // clamped, not hidden, so search for the first clear row
+                // strictly INSIDE the legal insets (down first, then up).
+                // Returns null when no legal row exists.
                 const moved = this.nearestClearBox(box, toastRects, minTop, maxBottom);
                 if (!moved) continue;
                 box = moved;
+            }
+
+            // Final painted-bounds gate: drop anything that does not fit
+            // between the top inset and the legend/HUD inset. Keep the drop
+            // here as the single authority so no path can paint a label over
+            // the legend or off the canvas.
+            if (box.top < minTop - 0.01 || box.bottom > maxBottom + 0.01 || box.bottom <= box.top) {
+                continue;
             }
 
             candidates.push({
@@ -972,10 +983,9 @@ export class Renderer {
     }
 
     // Slide `box` straight down until it clears every toast rect, keeping its
-    // columns and size. Stops at `maxBottom`: if the shifted label no longer
-    // fits above the legend/insets, it is returned out of bounds so the caller
-    // drops it rather than painting it over the legend.
-    clearToasts(box, toastRects, maxBottom) {
+    // columns and size. No clamp here: an overshoot is reported as-is and the
+    // caller's painted-bounds gate drops it rather than painting over the legend.
+    clearToasts(box, toastRects) {
         const boxHeight = box.bottom - box.top;
         let current = box;
         // Bounded: at most one descent per toast plus one check pass.
@@ -992,9 +1002,6 @@ export class Renderer {
                 right: current.right,
                 bottom: nextTop + boxHeight,
             };
-        }
-        if (current.bottom > maxBottom + 0.01) {
-            return { ...current, bottom: Math.max(current.bottom, maxBottom + 1) };
         }
         return current;
     }
