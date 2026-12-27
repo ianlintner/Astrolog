@@ -1,7 +1,8 @@
 // Seed-42 regression for AS-START:4: on a fresh charter the best-trades panel
 // must keep offering an enabled next step, and natural income (no injected
 // credits) must unlock the Starter Courier so a third lane is flying before
-// day 10.
+// day 10. The journey follows the best-trades panel at each step: depot ->
+// plan/create -> courier -> port slot -> plan/create.
 import { expect, test } from '@playwright/test';
 import { freezeClock } from './clock.mjs';
 
@@ -117,30 +118,51 @@ test('seed 42: natural income unlocks the courier and a third lane before day 10
     // The one-time offer retires once the fleet leaves the starter size.
     await expect(starter).toBeHidden();
 
-    // The new freighter keeps the wait filled: the top trade's depot is again
-    // an affordable next step, and since the shipped ship is idle the tooltip
-    // says the depot alone is the step.
-    const nextSetup = trades
-        .locator('.best-trade-row')
-        .filter({ has: page.locator('[data-buy-depot-for]') })
-        .first();
-    await expect(nextSetup.locator('[data-buy-depot-for]')).toBeVisible();
-    await expect(nextSetup.locator('[data-buy-depot-for]')).toHaveAttribute(
-        'title',
-        /idle freighter is ready/
-    );
-    await nextSetup.locator('[data-buy-depot-for]').click();
-    const ready = trades.locator('.best-trade-row [data-plan-to]:not([disabled])').first();
-    await expect(ready).toBeVisible();
-    await ready.click();
-    // The lane is planned: either Create is enabled (and a third route flies),
-    // or the preview says why not. The day stays under 10 either way.
-    const create = page.locator('#btn-plan-create');
-    if (!(await page.locator('#plan-reason').count())) {
-        await expect(create).toBeEnabled();
-        await create.click();
-        expect((await state(page)).activeRoutes).toBe(3);
+    // The new freighter keeps the wait filled: the two starter lanes already
+    // use both port slots at Centauri, so the next best-trade step is a port
+    // slot (30 000 cr) — the row says so, and nothing asks for a depot that
+    // would not open the lane while the port stays full.
+    const rowsAfterCourier = trades.locator('.best-trade-row');
+    await expect(rowsAfterCourier.first()).toContainText('Port slots full at Centauri');
+    await expect(
+        rowsAfterCourier.filter({ has: page.locator('[data-buy-depot-for]') })
+    ).toHaveCount(0);
+    await expect(page.locator('#btn-buy-slot')).toBeVisible();
+
+    // Save up on natural income only for the port slot, buy it, then plan and
+    // fly the idle freighter: decision 4 (slot) and decision 5 (third lane),
+    // both before day 10.
+    let slotDay = null;
+    for (let guard = 0; guard < 120 && slotDay === null; guard++) {
+        const modal = page.locator('#event-modal.open');
+        if (await modal.count()) {
+            const choice = modal.locator('[data-event-choice]:not([disabled])').first();
+            if (await choice.count()) await choice.click();
+            continue;
+        }
+        const s = await state(page);
+        if (s.credits >= 30000) {
+            slotDay = s.day;
+            break;
+        }
+        await page.clock.runFor(5000);
     }
-    expect((await state(page)).day).toBeLessThan(10);
+    expect(slotDay, 'the port slot must become affordable on natural income').not.toBeNull();
+    await page.locator('#btn-buy-slot').click();
+    const afterSlot = await state(page);
+    expect(afterSlot.credits).toBeLessThan(30000);
+
+    // The top trade is plan-able now that a slot is free; Create flies the
+    // idle courier into the third lane.
+    const slotPlan = trades.locator('.best-trade-row [data-plan-to]:not([disabled])').first();
+    await expect(slotPlan).toBeVisible();
+    await slotPlan.click();
+    const create = page.locator('#btn-plan-create');
+    await expect(create).toBeEnabled();
+    await create.click();
+    const threeLanes = await state(page);
+    expect(threeLanes.activeRoutes).toBe(3);
+    expect(threeLanes.idle).toBe(0);
+    expect(threeLanes.day).toBeLessThan(10);
     expect(errors).toEqual([]);
 });

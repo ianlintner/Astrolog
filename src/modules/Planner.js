@@ -338,6 +338,11 @@ export function bestTradesFrom(ctx, systemId, { limit = 3, vehicle, credits, che
             activeRoutes
         );
         if (preview.options.length === 0) continue;
+        // A depot setup is only offered when the depot is the whole obstacle:
+        // a lane that stays blocked after its depot is bought (port slots
+        // full, no idle freighter when the shop cannot supply one) must stay
+        // a plain blocked row, not advertise a purchase that does not open it.
+        let depotOpensLane = false;
         if (preview.depotsNeeded > 0) {
             // Preview once the missing depots exist so the lane is priced as it
             // will run (a depot opens the lane and changes no market). The
@@ -359,6 +364,10 @@ export function bestTradesFrom(ctx, systemId, { limit = 3, vehicle, credits, che
                 resolved.idle,
                 activeRoutes
             );
+            // Opened means the lane is plannable once the depot is in place,
+            // or the only thing still missing is a freighter the shop sells
+            // (the setup buys that tier alongside the depot).
+            depotOpensLane = opened.ok || (opened.reason ?? '').startsWith('No idle freighter');
             if (opened.ok) {
                 preview = {
                     ...opened,
@@ -370,7 +379,8 @@ export function bestTradesFrom(ctx, systemId, { limit = 3, vehicle, credits, che
         }
         const { options, ...summary } = preview;
         const trade = { ...summary, ...options[0] };
-        const setup = trade.ok ? null : setupFor(trade, bank, cheapestTier, resolved.idle);
+        const setup =
+            trade.ok || !depotOpensLane ? null : setupFor(trade, bank, cheapestTier, resolved.idle);
         trades.push({ ...trade, setup });
     }
     const rank = (trade) => (trade.ok ? 2 : trade.setup ? 1 : 0);

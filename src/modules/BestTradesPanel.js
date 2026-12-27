@@ -124,12 +124,17 @@ export function bestTradesHtml(rows) {
                     : '';
             const hint = row.depotsNeeded > 0 ? ` (${fmt(row.depotOutlay)} cr depots)` : '';
             // A row whose only blocker is an affordable depot is not dead: its
-            // Plan button opens the preview, and a second button buys the depot
-            // the lane needs so the player never leaves the row to set it up.
+            // next step is that depot purchase. One button, not two: the row
+            // shares the 3-line fold budget with every other row, and a second
+            // button on the same line wraps the row to a 4th line (seed 1 and
+            // 8 on 1280x720), which pushes #btn-plan-from below the fold. The
+            // click buys the depot through the same data-buy-depot-for path
+            // the row already had; data-plan-to stays on it so the row keeps
+            // naming its destination star like any other row's Plan button.
             const ready = row.ok || Boolean(row.setup);
-            // One button shape for both setup cases; only the tooltip differs:
-            // with a freighter already idle the depot is the whole step, and
-            // without one the shop tier is named alongside it.
+            // The tooltip differs by setup case: with a freighter already idle
+            // the depot is the whole step, and without one the shop tier is
+            // named alongside it.
             const setupTitle = row.setup?.needsFreighter
                 ? `Buy the depot this trade needs, ${fmt(
                       row.setup.depotOutlay
@@ -139,9 +144,11 @@ export function bestTradesHtml(rows) {
                 : `Buy the depot this trade needs, ${fmt(
                       row.setup?.depotOutlay
                   )} cr. Your idle freighter is ready to fly it.`;
-            const nextStep =
+            const setupButton =
                 !row.ok && row.setup
-                    ? ` <button type="button" class="best-trade-setup" data-buy-depot-for="${row.toId}" title="${setupTitle}">Buy depot <span class="best-trade-depot-cost">${fmt(
+                    ? ` <button type="button" class="best-trade-setup" data-buy-depot-for="${
+                          row.toId
+                      }" data-plan-to="${row.toId}" title="${setupTitle}">Buy depot <span class="best-trade-depot-cost">${fmt(
                           row.setup.depotOutlay
                       )} cr</span></button>`
                     : '';
@@ -150,10 +157,12 @@ export function bestTradesHtml(rows) {
                 : ` <span class="best-trade-reason">${escapeHtml(row.reason ?? 'Unavailable')}${
                       row.setup ? '' : hint
                   }</span>`;
-            const button = `<button type="button" data-plan-to="${row.toId}" ${
-                ready ? '' : 'disabled'
-            }>Plan</button>`;
-            return `<div class="best-trade-row${ready ? '' : ' blocked'}">${summary}${saturation}${reason}${nextStep}${button}</div>`;
+            const button =
+                setupButton ||
+                `<button type="button" data-plan-to="${row.toId}" ${
+                    ready ? '' : 'disabled'
+                }>Plan</button>`;
+            return `<div class="best-trade-row${ready ? '' : ' blocked'}">${summary}${saturation}${reason}${button}</div>`;
         })
         .join('');
     return `<h3>Best trades from here</h3>${body}`;
