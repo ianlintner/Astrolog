@@ -128,13 +128,27 @@ test('AS-LIVING phone: 44px HUD targets and zero overlap in both music states', 
     page.on('pageerror', (error) => errors.push(error.message));
     await page.addInitScript(() => {
         window.__audioConstructions = 0;
+        window.__oscillators = 0;
         for (const key of ['AudioContext', 'webkitAudioContext']) {
             const Original = window[key];
             if (!Original) continue;
+            const createOscillator = Original.prototype.createOscillator;
+            Original.prototype.createOscillator = function (...args) {
+                window.__oscillators += 1;
+                return createOscillator.apply(this, args);
+            };
+            const createGain = Original.prototype.createGain;
+            Original.prototype.createGain = function (...args) {
+                const gain = createGain.apply(this, args);
+                // Audio.js's first gain is the shared SFX/SND master.
+                if (!window.__audioMaster) window.__audioMaster = gain;
+                return gain;
+            };
             window[key] = class extends Original {
                 constructor(...args) {
                     super(...args);
                     window.__audioConstructions += 1;
+                    window.__audioCtx = this;
                 }
             };
         }
@@ -146,11 +160,32 @@ test('AS-LIVING phone: 44px HUD targets and zero overlap in both music states', 
     );
     await freezeClock(page);
     expect(await page.evaluate(() => window.__audioConstructions)).toBe(0);
+    expect(await page.evaluate(() => window.__audioCtx?.state ?? null)).toBe(null);
+    // A real touch (CDP, so pointerdown/pointerup/touchend/click all fire as
+    // the browser receives them from a finger) must unlock the single shared
+    // context: the old one-shot pointerdown handler created it but left it
+    // suspended because a touch grants user activation on pointerup, not down.
+    const cdp = await page.context().newCDPSession(page);
+    const tap = async (x, y) => {
+        await cdp.send('Input.dispatchTouchEvent', {
+            type: 'touchStart',
+            touchPoints: [{ x, y, id: 1 }],
+        });
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    };
     const welcome = page.locator('#welcome-modal');
-    if (await welcome.isVisible()) await welcome.locator('.start-button').click();
+    if (await welcome.isVisible()) {
+        const startBox = await welcome.locator('.start-button').boundingBox();
+        await tap(startBox.x + startBox.width / 2, startBox.y + startBox.height / 2);
+    }
     await expect(welcome).toBeHidden();
+    await expect.poll(() => page.evaluate(() => window.__audioCtx?.state ?? null)).toBe('running');
     expect(page.viewportSize()).toEqual({ width: 390, height: 844 });
     expect(await page.evaluate(() => window.__audioConstructions)).toBeLessThanOrEqual(1);
+    expect(
+        await page.evaluate(() => window.__astrolog.audio.isRunning()),
+        'the first touch leaves the shared context producing sound'
+    ).toBe(true);
 
     const music = page.locator('#btn-music');
     const unmuted = await geometryProbe(page);
@@ -183,6 +218,54 @@ test('AS-LIVING phone: 44px HUD targets and zero overlap in both music states', 
             expect(Math.abs(box[key] - other[key]), `${box.id}.${key}`).toBeLessThan(0.01);
         }
     }
+
+    // Live output follows the toggles, not just the UI. [MUS] silences only the
+    // soundtrack (SFX still start oscillators); [SND] silences both and pulls
+    // the shared master gain to 0 so an in-flight SFX is cut too.
+    const output = await page.evaluate(() => {
+        const { audio } = window.__astrolog;
+        const master = window.__audioMaster;
+        const before = window.__oscillators;
+        audio.play('delivery');
+        const sfxWhileMusicMuted = window.__oscillators - before;
+        return {
+            sfxWhileMusicMuted,
+            masterBefore: master?.gain.value,
+            ctxState: window.__audioCtx?.state,
+            hasMaster: !!master,
+        };
+    });
+    expect(output.ctxState).toBe('running');
+    expect(output.sfxWhileMusicMuted, '[MUS] mute leaves SFX audible').toBeGreaterThan(0);
+    expect(output.hasMaster, 'shared SFX master gain exists').toBe(true);
+    expect(output.masterBefore).toBeGreaterThan(0);
+
+    const sound = page.locator('#btn-mute');
+    await sound.click();
+    await expect(sound).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(() => page.evaluate(() => window.__audioMaster?.gain.value)).toBe(0);
+    const whileSoundMuted = await page.evaluate(() => {
+        const before = window.__oscillators;
+        window.__astrolog.audio.play('delivery');
+        return window.__oscillators - before;
+    });
+    expect(whileSoundMuted, '[SND] blocks new SFX').toBe(0);
+    await sound.click();
+    await expect(sound).toHaveAttribute('aria-pressed', 'false');
+    await expect
+        .poll(() => page.evaluate(() => window.__audioMaster?.gain.value))
+        .toBeGreaterThan(0);
+    // Restore the soundtrack state before the screenshot: the music toggle is
+    // what the capture documents.
+    await music.click();
+    await expect(music).toHaveAttribute('aria-pressed', 'false');
+    await expect
+        .poll(() =>
+            page.evaluate(
+                () => getComputedStyle(document.getElementById('btn-music'), '::before').content
+            )
+        )
+        .toContain('[MUS]');
 
     await shot(page, 'living-hud-390.png');
     expect(errors, `console errors: ${errors.join('; ')}`).toEqual([]);

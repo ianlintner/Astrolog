@@ -241,6 +241,45 @@ test('getContext stays null until unlock and onStateChange notifies then unsubsc
     }
 });
 
+test('setMuted and toggleMute notify subscribers even when the value is unchanged', () => {
+    const Fake = class {
+        constructor() {
+            this.state = 'running';
+            this.currentTime = 0;
+            this.destination = {};
+        }
+        createGain() {
+            return {
+                gain: { value: 0 },
+                connect() {},
+                disconnect() {},
+            };
+        }
+        resume() {
+            return Promise.resolve();
+        }
+    };
+    globalThis.AudioContext = Fake;
+    try {
+        const audio = createAudio({ storage: memoryStorage() });
+        const events = [];
+        audio.onStateChange(() => events.push('state'));
+        // Contract: setMuted()/toggleMute() notify on every call, not only on
+        // a value flip, so a re-asserted persisted state still propagates.
+        audio.setMuted(false);
+        audio.setMuted(false);
+        assert.equal(events.length, 2, 'same-value setMuted still notifies');
+        audio.toggleMute();
+        assert.equal(audio.isMuted(), true);
+        assert.equal(events.length, 3, 'toggleMute notifies');
+        audio.toggleMute();
+        assert.equal(audio.isMuted(), false);
+        assert.equal(events.length, 4, 'toggleMute notifies again');
+    } finally {
+        delete globalThis.AudioContext;
+    }
+});
+
 test('dispatch and rival recipes are audible only after unlock and when unmuted', () => {
     let starts = 0;
     let contexts = 0;

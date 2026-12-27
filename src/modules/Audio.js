@@ -213,14 +213,18 @@ export function createAudio({ storage } = {}) {
                 // Restricted headless environments must never emit errors.
             }
         },
+        // The frozen contract says subscribers are notified on every
+        // setMuted()/toggleMute(), not only when the value flips: a caller
+        // that re-asserts the persisted state still gets the state change
+        // event it subscribed to. Writing/ramping is skipped when unchanged.
         setMuted(value) {
             const next = !!value;
             if (next !== muted) {
                 muted = next;
                 writeMuted(store, muted);
                 applyMasterGain();
-                notify();
             }
+            notify();
         },
         toggleMute() {
             this.setMuted(!muted);

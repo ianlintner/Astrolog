@@ -17,10 +17,18 @@ async function instrument(page) {
                 window.__audioOscillators += 1;
                 return createOscillator.apply(this, args);
             };
+            const createGain = Original.prototype.createGain;
+            Original.prototype.createGain = function (...args) {
+                const gain = createGain.apply(this, args);
+                // Audio.js's first gain is the shared SFX/SND master.
+                if (!window.__audioMaster) window.__audioMaster = gain;
+                return gain;
+            };
             window[key] = class extends Original {
                 constructor(...args) {
                     super(...args);
                     window.__audioConstructions += 1;
+                    window.__audioCtx = this;
                 }
             };
         }
@@ -208,9 +216,11 @@ for (const [width, height] of [
         // just been painted - the reload check below clears the toast band.
         if (width === 1280) await shot(page, 'living-hud-1280.png');
 
-        // Master [SND] mutes everything: no SFX or music oscillators may start.
+        // Master [SND] mutes everything: no SFX or music oscillators may start
+        // AND the shared master gain drops to 0 so an in-flight cue is cut.
         await sound.click();
         await expect(sound).toHaveAttribute('aria-pressed', 'true');
+        await expect.poll(() => page.evaluate(() => window.__audioMaster?.gain.value)).toBe(0);
         const oscillators = await page.evaluate(() => {
             window.__audioOscillators = 0;
             const game = window.__astrolog;
@@ -222,6 +232,18 @@ for (const [width, height] of [
         expect(oscillators).toBe(0);
         await sound.click();
         await expect(sound).toHaveAttribute('aria-pressed', 'false');
+        await expect
+            .poll(() => page.evaluate(() => window.__audioMaster?.gain.value))
+            .toBeGreaterThan(0);
+        // SFX audible again through the restored master gain.
+        expect(
+            await page.evaluate(() => {
+                const before = window.__audioOscillators;
+                window.__astrolog.audio.play('dispatch');
+                return window.__audioOscillators - before;
+            }),
+            'unmuting [SND] restores SFX output'
+        ).toBeGreaterThan(0);
 
         // Music mute survives a reload without changing master mute.
         await music.click();
@@ -233,6 +255,34 @@ for (const [width, height] of [
         await expect(music).toHaveAttribute('aria-pressed', 'true');
         expect(await page.evaluate(() => localStorage.getItem('astrolog-music-muted'))).toBe('1');
         expect(await page.evaluate(() => localStorage.getItem('astrolog-muted'))).toBe('0');
+        // A persisted [MUS] mute leaves the first gesture silent for the
+        // soundtrack (no music graph), and clicking [MUS] to unmute must
+        // actually start it: the old bug flipped the UI and the saved
+        // preference without ever building the synth graph.
+        const welcome = page.locator('#welcome-modal');
+        if (await welcome.isVisible()) await welcome.locator('.start-button').click();
+        await expect(welcome).toBeHidden();
+        // Reload dropped the tested context: the next gesture must unlock a
+        // fresh single context (music still muted, so no music graph yet).
+        await page.evaluate(() => {
+            window.__audioOscillators = 0;
+        });
+        const canvasBox = await page.locator('#gameCanvas').boundingBox();
+        await page.mouse.click(
+            canvasBox.x + canvasBox.width / 2,
+            canvasBox.y + canvasBox.height / 2
+        );
+        await expect
+            .poll(() => page.evaluate(() => window.__audioCtx?.state ?? null))
+            .toBe('running');
+        expect(
+            await page.evaluate(() => window.__audioOscillators),
+            'persisted [MUS] keeps the soundtrack silent until unmuted'
+        ).toBe(0);
+        await music.click();
+        await expect(music).toHaveAttribute('aria-pressed', 'false');
+        await expect.poll(() => page.evaluate(() => window.__audioOscillators)).toBeGreaterThan(0);
+        expect(await page.evaluate(() => localStorage.getItem('astrolog-music-muted'))).toBe('0');
 
         expect(errors, `console errors: ${errors.join('; ')}`).toEqual([]);
     });
