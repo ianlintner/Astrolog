@@ -20,8 +20,14 @@ test('audio: lazy unlock, persisted mute, silent purchase, and layout at both si
     await page.addInitScript(() => {
         window.__audioConstructions = 0;
         for (const key of ['AudioContext', 'webkitAudioContext']) {
+            window.__audioOscillators = 0;
             const Original = window[key];
             if (!Original) continue;
+            const createOscillator = Original.prototype.createOscillator;
+            Original.prototype.createOscillator = function (...args) {
+                window.__audioOscillators += 1;
+                return createOscillator.apply(this, args);
+            };
             window[key] = class extends Original {
                 constructor(...args) {
                     super(...args);
@@ -59,29 +65,60 @@ test('audio: lazy unlock, persisted mute, silent purchase, and layout at both si
         await page.locator('#welcome-start').click();
         await expect(page.locator('#welcome-modal')).toBeHidden();
     }
-    await page.evaluate(() => {
-        const game = window.__astrolog;
-        game.uiManager.setSelectedSystem(game.initialStartingSystem);
-    });
+    // A star that already has a depot refuses a second one, so each purchase
+    // below needs its own unowned star.
+    const selectUnownedSystem = () =>
+        page.evaluate(() => {
+            const { starSystemManager, gameState, uiManager } = window.__astrolog;
+            const target = starSystemManager.starSystems.find(
+                (s) => gameState.getDepotCount(s.id) === 0 && s.id !== uiManager.selectedSystem?.id
+            );
+            uiManager.setSelectedSystem(target);
+            return target.id;
+        });
+    await selectUnownedSystem();
 
     // A purchase while muted must be silent and leave economics unchanged.
-    const before = await page.evaluate(() => window.__astrolog.gameState.credits);
+    const before = await page.evaluate(() => {
+        window.__audioOscillators = 0;
+        return window.__astrolog.gameState.credits;
+    });
     await page.locator('#btn-buy-depot').click();
     await expect(
         page.locator('.toast-success').filter({ hasText: 'Depot purchased' })
     ).toBeVisible();
-    const afterMuted = await page.evaluate(() => window.__astrolog.gameState.credits);
-    expect(afterMuted).toBeLessThan(before);
+    const afterMuted = await page.evaluate(() => ({
+        credits: window.__astrolog.gameState.credits,
+        oscillators: window.__audioOscillators,
+        depotCount: window.__astrolog.gameState.getTotalDepots(),
+    }));
+    expect(afterMuted.credits).toBeLessThan(before);
+    expect(afterMuted.depotCount).toBe(3);
+    // Mute must silence the sound itself, not merely unlock no context.
+    expect(afterMuted.oscillators).toBe(0);
 
     // Unmute and perform another purchase: the unlocked context may play, but
     // must never emit console/page errors in a restricted headless browser.
     await mute.click();
     await expect(mute).toHaveAttribute('aria-pressed', 'false');
+    const secondId = await selectUnownedSystem();
     await page.locator('#btn-buy-depot').click();
-    await expect(
-        page.locator('.toast-success').filter({ hasText: 'Depot purchased' }).last()
-    ).toBeVisible();
+    await expect(page.locator('.toast-success').filter({ hasText: 'Depot purchased' })).toHaveCount(
+        2
+    );
+    const afterUnmuted = await page.evaluate(() => ({
+        credits: window.__astrolog.gameState.credits,
+        depotCount: window.__astrolog.gameState.getTotalDepots(),
+        oscillators: window.__audioOscillators,
+        selectedId: window.__astrolog.uiManager.selectedSystem.id,
+    }));
+    // The new toast must come from a *new* purchase at the second star, not
+    // from the still-visible first toast after selecting the same star again.
+    expect(afterUnmuted.selectedId).toBe(secondId);
+    expect(afterUnmuted.depotCount).toBe(4);
+    expect(afterUnmuted.credits).toBeLessThan(afterMuted.credits);
     expect(await page.evaluate(() => window.__audioConstructions)).toBeGreaterThan(0);
+    expect(afterUnmuted.oscillators).toBeGreaterThan(0);
 
     const assertLayout = async (width, height) => {
         await page.setViewportSize({ width, height });
