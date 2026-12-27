@@ -819,6 +819,34 @@ button:active {
     margin-top: var(--space-1);
 }
 
+/* The next-step hint wraps to two lines instead of ellipsising: every hint is
+   short enough to fit two lines of the panel, and clipping it hides the
+   control name the hint exists to show. Dismiss sits beside it, aligned to the
+   first line, so the footer only grows by one line when the hint needs two.
+   The planner stays above the fold by the compact first-run spacing below,
+   not by hiding words. */
+.onboarding-footer {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-1);
+    min-width: 0;
+    line-height: 14px;
+}
+
+#onboarding-hint {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    color: var(--color-white);
+}
+
+#onboarding-dismiss {
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+
 #toasts {
     position: fixed;
     top: var(--space-2);
@@ -1094,10 +1122,30 @@ button:active {
     line-height: 14px;
 }
 
+.onboarding-footer {
+    margin-top: 2px;
+}
+
+#onboarding-hint {
+    font-size: var(--font-xs);
+    line-height: 14px;
+}
+
+/* The first-run block (charter HUD + checklist) is the only new content above
+   the planner button; these trims buy the lines a wrapping hint needs on
+   the 1280x720 fold without shrinking any text. */
+#charter-hud {
+    padding: 2px var(--space-1);
+}
+
+#charter-hud > .stat {
+    line-height: 14px;
+}
+
 #ui-panel > .stat {
     margin: 1px 0;
     padding: 0 3px;
-    line-height: 16px;
+    line-height: 14px;
 }
 
 #ui-panel > h2 {
@@ -1782,6 +1830,13 @@ button:active {
     flex-wrap: wrap;
     gap: 4px;
     margin-top: 6px;
+}
+/* An empty dispatch row is dead 6px in the charter HUD: on day 1 there are no
+   beacons, and that margin alone pushed the planner to 722px on the 720px
+   fold. Collapse it when empty so the fold budget never depends on dispatch
+   timing. */
+#event-chips:empty {
+    display: none;
 }
 .event-chip {
     display: inline-block;

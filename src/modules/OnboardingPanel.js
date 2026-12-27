@@ -1,6 +1,6 @@
 // OnboardingPanel.js - the collapsible first-run checklist on the charter HUD.
 // All state lives in Onboarding.js; this module only renders it into the DOM.
-import { ONBOARDING_STEPS, STEP_LABELS } from './Onboarding.js';
+import { ONBOARDING_STEPS, STEP_LABELS, nextStepHint } from './Onboarding.js';
 
 export class OnboardingPanel {
     constructor({ onDismiss } = {}) {
@@ -15,11 +15,15 @@ export class OnboardingPanel {
                     (key) => `<li data-step="${key}" class="pending">[ ] ${STEP_LABELS[key]}</li>`
                 ).join('')}
             </ol>
-            <button type="button" id="onboarding-dismiss">Dismiss checklist</button>
+            <div class="onboarding-footer">
+                <p id="onboarding-hint" aria-live="polite"></p>
+                <button type="button" id="onboarding-dismiss">Dismiss</button>
+            </div>
         </details>`;
 
         this.details = this.root.querySelector('details');
         this.summary = this.root.querySelector('#onboarding-checklist-summary');
+        this.hint = this.root.querySelector('#onboarding-hint');
         this.stepElements = Object.fromEntries(
             ONBOARDING_STEPS.map((key) => [key, this.root.querySelector(`[data-step="${key}"]`)])
         );
@@ -41,6 +45,14 @@ export class OnboardingPanel {
             const complete = state?.steps?.[key] === true;
             element.className = complete ? 'done' : 'pending';
             element.textContent = `${complete ? '[x]' : '[ ]'} ${STEP_LABELS[key]}`;
+        }
+        // Runs every day tick: only touch the live region when the advice changes.
+        const hint = nextStepHint(state, charter.credits, charter.ctx ?? null);
+        if (this.hint.textContent !== hint) {
+            this.hint.textContent = hint;
+            // The hint wraps to two lines; expose the whole sentence on hover
+            // without relying on an ellipsis that would hide the control name.
+            this.hint.title = hint;
         }
         // The charter progress line is intentionally absent here: #charter-hud
         // already renders it directly above this checklist.
