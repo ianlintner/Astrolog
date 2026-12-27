@@ -24,7 +24,7 @@ export function tierMarker(tierId) {
  * net credits per day on the best known active route (or a planner candidate
  * when the player has no route yet), and is 0 when no route is available.
  */
-export function tierTradeoff(tierId, route = null) {
+export function tierTradeoff(tierId, route = null, eventManager = null) {
     const tier = getTier(tierId);
     return Object.freeze({
         id: tier.id,
@@ -33,15 +33,15 @@ export function tierTradeoff(tierId, route = null) {
         capacity: tier.capacity,
         speed: tier.speed,
         daysPerHop: tripDays([0, 1]) / tier.speed,
-        netPerDay: Math.floor(tierDailyNet(route, tier)),
+        netPerDay: Math.floor(tierDailyNet(route, tier, eventManager)),
     });
 }
 
 /** All three rows, cheapest first, with the same candidate route. */
-export function tierTradeoffs(route = null) {
+export function tierTradeoffs(route = null, eventManager = null) {
     return Object.keys(BALANCE.vehicleTiers)
         .sort((a, b) => BALANCE.vehicleTiers[a].cost - BALANCE.vehicleTiers[b].cost)
-        .map((id) => tierTradeoff(id, route));
+        .map((id) => tierTradeoff(id, route, eventManager));
 }
 
 /**

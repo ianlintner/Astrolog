@@ -151,6 +151,7 @@
                     <div class="charter-bar"><div id="charter-bar-fill"></div></div>
                     <div id="bankruptcy-warning" class="bankruptcy-warning" hidden></div>
                     <div id="onboarding-checklist"></div>
+                    <div id="event-chips" aria-label="Active dispatches"></div>
                 </div>
 
                 <div class="stat clearfix">
@@ -373,6 +374,19 @@
                         [NEW] New Game
                     </button>
                 </details>
+            </div>
+        </div>
+
+        <!-- Galactic Dispatch: timed two-choice event. The day clock pauses until
+             a choice is made; Choice B is always free. -->
+        <div id="event-modal" role="dialog" aria-modal="true" aria-labelledby="event-title">
+            <div class="modal-content event-modal-content">
+                <p class="event-kicker" id="event-kicker">GALACTIC DISPATCH · DAY 1</p>
+                <h2 id="event-title">Incoming dispatch</h2>
+                <p id="event-description"></p>
+                <p class="event-target" id="event-target"></p>
+                <div id="event-choices" role="group" aria-label="Dispatch choices"></div>
+                <p id="event-error" class="event-error" hidden></p>
             </div>
         </div>
 

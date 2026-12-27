@@ -1,7 +1,14 @@
 // Planner.js - pure, DOM-free route planner model. Predicts a route's economics
 // exactly as RouteManager will run them (shared maths from Economy.js), so the
 // map planner and "Best trades" UI never duplicate game rules.
-import { fuelCost, netPerTrip, tripDays, tripProgress } from './Economy.js';
+import {
+    eventAccessors,
+    fuelCost,
+    netPerTrip,
+    trueMargin,
+    tripDays,
+    tripProgress,
+} from './Economy.js';
 import { DEFAULT_TIER } from './VehicleTiers.js';
 
 // The stand-in freighter used when none is idle (matches VehicleManager's default).
@@ -26,36 +33,64 @@ function portsUsed(routes, systemId) {
 }
 
 // Net credits per day for one route: the per-route term the planner ranks by, so
-// the route list and the preview always agree.
-export function routeNetPerDay(route, vehicle, warehouseBonus = 0) {
-    return Math.floor(
-        netPerTrip(route, vehicle, warehouseBonus) * tripProgress(route.path, vehicle.speed)
-    );
+// the route list and the preview always agree. `marginOverride` is the true
+// integer margin (pressure + dispatch modifiers, as netDailyIncome uses). When
+// it is absent the base profit is scaled by the same modifiers here.
+export function routeNetPerDay(
+    route,
+    vehicle,
+    warehouseBonus = 0,
+    eventManager = null,
+    marginOverride = null
+) {
+    const events = eventAccessors(route, eventManager);
+    // One true margin (cached or bare) and one floored gross, exactly like
+    // deliveryProfit in Route.processRoutes; then fuel and trip progress.
+    const margin = marginOverride ?? trueMargin(route, eventManager);
+    const gross = Math.floor(margin * vehicle.capacity * (1 + warehouseBonus));
+    const fuel = fuelCost(route.path, events.fuel);
+    return Math.floor((gross - fuel) * tripProgress(route.path, vehicle.speed, events.speed));
 }
 
 // Unrounded per-route income on the same basis as netDailyIncome (no warehouse
 // bonus): the headline Daily Income (net) and the prospective delta must use
 // the same accounting, and netDailyIncome is the authoritative net figure.
-function perRouteNet(route, vehicle, margin) {
+function perRouteNet(route, vehicle, margin, events = null) {
+    const modifiers = eventAccessors(route, events);
     return (
-        (margin * vehicle.capacity - fuelCost(route.path)) * tripProgress(route.path, vehicle.speed)
+        (margin * vehicle.capacity - fuelCost(route.path, modifiers.fuel)) *
+        tripProgress(route.path, vehicle.speed, modifiers.speed)
     );
+}
+
+// The floored integer margin a route settles at for a set of counts: base
+// profit x pressure factor x dispatch multipliers, floored and >= 1. This is
+// exactly what MarketPressure.apply() caches as effectiveProfit.
+function settledMargin(pressure, route, counts, events) {
+    const factor = pressure.countsFactor(route, counts);
+    return Math.max(1, Math.floor((route?.profit ?? 0) * factor * events.margin));
 }
 
 // Saturation the candidate would cause on the player's existing routes: the
 // same prospective counts are used for the candidate's margin and theirs.
+// Existing routes carry a floored integer margin today (effectiveProfit) and
+// the same floored margin once the counts settle, so the erosion is the change
+// in that floored margin — and the delta then matches Daily Income (net) to
+// the credit.
 function saturationOnExisting(ctx, candidate, counts, activeRoutes) {
     const pressure = ctx.marketPressure;
     if (!pressure) return 0;
     let erosion = 0;
     for (const route of activeRoutes) {
-        const oldMargin = route.effectiveProfit ?? route.profit ?? 0;
-        const newMargin = pressure.marginWithCounts(route, counts);
-        if (newMargin >= oldMargin) continue;
         const assigned = ctx.vehicleManager?.getVehicle?.(route.vehicleId);
         if (!assigned) continue;
+        const events = eventAccessors(route, ctx.eventManager);
+        const oldMargin = pressure.margin(route);
+        const newMargin = settledMargin(pressure, route, counts, events);
+        if (newMargin >= oldMargin) continue;
         erosion +=
-            perRouteNet(route, assigned, oldMargin) - perRouteNet(route, assigned, newMargin);
+            perRouteNet(route, assigned, oldMargin, ctx.eventManager) -
+            perRouteNet(route, assigned, newMargin, ctx.eventManager);
     }
     return erosion;
 }
@@ -79,17 +114,28 @@ function buildOptions(ctx, from, to, path, vehicle) {
             ? pressure.marginWithCounts(candidate, counts)
             : (pressure?.margin?.(candidate) ?? profit);
         const route = { ...candidate, effectiveProfit: margin };
-        const net = perRouteNet(route, vehicle, margin);
         const erosion = counts ? saturationOnExisting(ctx, candidate, counts, activeRoutes) : 0;
+        // Realized change to Daily Income (net) if this candidate is created:
+        // its own settled margin at the settled counts, minus the erosion it
+        // causes on existing routes. Without counts it is the plain route net.
+        const events = eventAccessors(route, ctx.eventManager);
+        const ownMargin =
+            counts && pressure ? settledMargin(pressure, route, counts, events) : margin;
+        const net = perRouteNet(route, vehicle, ownMargin, ctx.eventManager) - erosion;
         options.push({
             good: exp.id,
             goodName: exp.name,
             buy: exp.price,
             sell: imp.price,
             margin,
-            netPerTrip: netPerTrip(route, vehicle, warehouseBonus),
-            netPerDay: routeNetPerDay(route, vehicle, warehouseBonus),
-            deltaNetPerDay: Math.round(net - erosion),
+            netPerTrip: netPerTrip(
+                route,
+                vehicle,
+                warehouseBonus,
+                ctx.eventManager?.fuelMultiplier(route) ?? 1
+            ),
+            netPerDay: routeNetPerDay(route, vehicle, warehouseBonus, ctx.eventManager, margin),
+            deltaNetPerDay: Math.round(net),
             saturation: erosion > 0 ? Math.round(erosion) : 0,
         });
     }
@@ -140,13 +186,18 @@ function buildPreview(ctx, from, to, path, vehicle, hasIdleFreighter, activeRout
 
     const options = buildOptions(ctx, from, to, path, vehicle);
     const reason = blockedReason(ctx, from, to, options, activeRoutes, hasIdleFreighter);
+    // Trip summary for the best option, with today's dispatch modifiers.
+    const shown = { from: from.id, to: to.id, good: options[0]?.good ?? null, path };
+    const events = eventAccessors(shown, ctx.eventManager);
     return {
         ...base,
         ok: reason === null,
         reason,
         hops: path.length - 1,
-        tripDays: tripDays(path),
-        fuel: fuelCost(path),
+        tripDays: tripDays(path, events.speed),
+        fuel: fuelCost(path, events.fuel),
+        speedMultiplier: events.speed,
+        fuelMultiplier: events.fuel,
         options,
     };
 }

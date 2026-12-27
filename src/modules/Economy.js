@@ -7,17 +7,20 @@ export function routeHops(path) {
     return path.length - 1;
 }
 
-export function tripDays(path) {
-    return BALANCE.baseDays + BALANCE.daysPerHop * routeHops(path);
+export function tripDays(path, speedMult = 1) {
+    const days = BALANCE.baseDays + BALANCE.daysPerHop * routeHops(path);
+    if (!speedMult || speedMult === 1) return days;
+    return Math.round((days / speedMult) * 10) / 10;
 }
 
-export function fuelCost(path) {
-    return BALANCE.fuelPerHop * routeHops(path);
+export function fuelCost(path, fuelMult = 1) {
+    return Math.round(BALANCE.fuelPerHop * routeHops(path) * fuelMult);
 }
 
 // Fraction of a trip completed in one day (a speed-1 freighter finishes in tripDays days).
-export function tripProgress(path, speed = 1) {
-    return speed / tripDays(path);
+export function tripProgress(path, speed = 1, speedMult = 1) {
+    const baseDays = BALANCE.baseDays + BALANCE.daysPerHop * routeHops(path);
+    return (speed * speedMult) / baseDays;
 }
 
 export function dailyUpkeep(vehicleCount) {
@@ -43,12 +46,35 @@ export function routeMargin(route) {
     return route?.effectiveProfit ?? route?.profit ?? 0;
 }
 
+// Dispatch modifiers for one route, exactly as the game and sim read them.
+export function eventAccessors(route, eventManager = null) {
+    return {
+        margin: eventManager?.marginMultiplier?.(route) ?? 1,
+        speed: eventManager?.speedMultiplier?.(route) ?? 1,
+        fuel: eventManager?.fuelMultiplier?.(route) ?? 1,
+    };
+}
+
+// True margin for a route under the dispatch modifiers. MarketPressure.apply
+// caches the already-multiplied margin on `effectiveProfit`, so a cached route
+// is read as-is (never multiplied twice); a bare route (no cache) gets the
+// dispatch multiplier once here. A rival's route is never modified
+// (Events.applies), so its multiplier is 1 and this equals its margin.
+export function trueMargin(route, eventManager = null) {
+    if (Number.isFinite(route?.effectiveProfit))
+        return Math.max(1, Math.floor(route.effectiveProfit));
+    return Math.max(
+        1,
+        Math.floor((route?.profit ?? 0) * eventAccessors(route, eventManager).margin)
+    );
+}
+
 export function deliveryProfit(route, vehicle, warehouseBonus = 0) {
     return Math.floor(routeMargin(route) * vehicle.capacity * (1 + warehouseBonus));
 }
 
-export function netPerTrip(route, vehicle, warehouseBonus = 0) {
-    return deliveryProfit(route, vehicle, warehouseBonus) - fuelCost(route.path);
+export function netPerTrip(route, vehicle, warehouseBonus = 0, fuelMult = 1) {
+    return deliveryProfit(route, vehicle, warehouseBonus) - fuelCost(route.path, fuelMult);
 }
 
 // Gross scheduled income before any running cost.
@@ -65,14 +91,22 @@ export function grossDailyIncome(routes, vehicles) {
 
 // Expected net credits per day: gross - fuel - upkeep for every owned freighter
 // (assigned or idle) - trade-rights maintenance.
-export function netDailyIncome(routes, vehicles, tradeRights = 0) {
+export function netDailyIncome(routes, vehicles, tradeRights = 0, eventManager = null) {
     let income = 0;
     for (const route of routes) {
         if (!route.active) continue;
         const vehicle = vehicles.find((v) => v.id === route.vehicleId);
         if (!vehicle) continue;
-        const tripsPerDay = tripProgress(route.path, vehicle.speed);
-        income += (routeMargin(route) * vehicle.capacity - fuelCost(route.path)) * tripsPerDay;
+        const events = eventAccessors(route, eventManager);
+        // MarketPressure.apply already stamps the dispatch multiplier onto
+        // effectiveProfit, so trueMargin multiplies only an uncached margin and
+        // never squares the dispatch. This formula is the same one the planner,
+        // route list and tier shop use.
+        // netDailyIncome is the no-warehouse-bonus basis the HUD, planner and
+        // headless sim all use: floor((margin x capacity - fuel) x per-day).
+        const margin = trueMargin(route, eventManager);
+        const tripsPerDay = tripProgress(route.path, vehicle.speed, events.speed);
+        income += (margin * vehicle.capacity - fuelCost(route.path, events.fuel)) * tripsPerDay;
     }
     const costs = dailyUpkeep(vehicles.length) + tradeRights * BALANCE.tradeRightsMaintenancePerDay;
     return Math.floor(income - costs);
@@ -116,8 +150,9 @@ function factorWithCounts(route, lanes, exportMarkets, importMarkets) {
  * DOM, no timers, no game-state references.
  */
 export class MarketPressure {
-    constructor(sourceFns = []) {
+    constructor(sourceFns = [], eventManager = null) {
         this.sourceFns = sourceFns;
+        this.eventManager = eventManager;
         this.lanes = new Map();
         this.exportMarkets = new Map();
         this.importMarkets = new Map();
@@ -156,8 +191,22 @@ export class MarketPressure {
         return factorWithCounts(route, this.lanes, this.exportMarkets, this.importMarkets);
     }
 
+    // Margin of a route under a pressure factor. The dispatch multiplier is
+    // part of the base margin (applied before flooring), so every surface that
+    // prints the margin and every payout that uses it see the same integer.
+    effectiveMargin(route, factor) {
+        const base = route?.profit ?? 0;
+        const eventMult = this.eventManager?.marginMultiplier?.(route) ?? 1;
+        return Math.max(1, Math.floor(base * factor * eventMult));
+    }
+
+    // Dispatch margin multiplier for one route (1 without an active dispatch).
+    eventFactor(route) {
+        return this.eventManager?.marginMultiplier?.(route) ?? 1;
+    }
+
     margin(route) {
-        return Math.max(1, Math.floor((route?.profit ?? 0) * this.factor(route)));
+        return this.effectiveMargin(route, this.factor(route));
     }
 
     // Read-only snapshot of today's counts with `extraRoutes` more trips on the
@@ -183,28 +232,19 @@ export class MarketPressure {
     }
 
     prospectiveMargin(route, extraRoutes = 1) {
-        return Math.max(
-            1,
-            Math.floor((route?.profit ?? 0) * this.prospectiveFactor(route, extraRoutes))
-        );
+        return this.effectiveMargin(route, this.prospectiveFactor(route, extraRoutes));
+    }
+
+    countsFactor(route, counts) {
+        return factorWithCounts(route, counts.lanes, counts.exportMarkets, counts.importMarkets);
     }
 
     marginWithCounts(route, counts) {
-        return Math.max(
-            1,
-            Math.floor(
-                (route?.profit ?? 0) *
-                    factorWithCounts(
-                        route,
-                        counts.lanes,
-                        counts.exportMarkets,
-                        counts.importMarkets
-                    )
-            )
-        );
+        return this.effectiveMargin(route, this.countsFactor(route, counts));
     }
 
-    // Cache the current margin on every route so earnings and the UI share it.
+    // Cache the current margin on every route (pressure and dispatch
+    // modifiers) so earnings, planners and the UI all read one number.
     apply(routes) {
         for (const route of routes) route.effectiveProfit = this.margin(route);
     }
@@ -213,6 +253,14 @@ export class MarketPressure {
         const routes = this.allRoutes();
         this.update(routes);
         this.apply(routes);
+    }
+
+    // Re-price already-cached margins in place after a dispatch is resolved.
+    // Must not advance the smoothed counts: that would double-count today's
+    // routes and change the balance simulation. Rivals have no dispatch
+    // modifiers, so their multiplier is 1 and their cached margin is unchanged.
+    reapply() {
+        this.apply(this.allRoutes());
     }
 
     // Best currently effective margin for a good in one of a system's markets.

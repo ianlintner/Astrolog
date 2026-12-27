@@ -194,6 +194,8 @@ export class AICompetitorManager {
                 tripDays: tripDays(route.path),
                 active: true,
                 hasExclusiveRights: false,
+                // Rivals are never touched by the player's dispatch modifiers.
+                owner: 'rival',
             };
             aiPlayer.routes.push(newRoute);
             vehicle.assignedRoute = newRoute.id;
@@ -400,8 +402,12 @@ export class AICompetitorManager {
                 const vehicle = aiPlayer.vehicles.find((v) => v.id === route.vehicleId);
                 if (!vehicle) return;
 
+                // Rivals are not party to the player's dispatches, so their trips
+                // and payouts ignore event modifiers. Ownership is stamped
+                // (owner: 'rival'), which is what Events.applies() keys on.
+                const speedMult = this.marketPressure?.eventManager?.speedMultiplier?.(route) ?? 1;
                 // Update vehicle position
-                vehicle.position += tripProgress(route.path, vehicle.speed);
+                vehicle.position += tripProgress(route.path, vehicle.speed, speedMult);
                 if (vehicle.position >= 1) {
                     vehicle.position = 0;
 

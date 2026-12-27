@@ -1,7 +1,7 @@
 // VehicleTiers.js - DOM-free, shared freighter-tier lookup and purchase rule.
 // All numbers come from balance.js; no caller hard-codes a price or spec.
 import { BALANCE } from './balance.js';
-import { netPerTrip, tripProgress } from './Economy.js';
+import { eventAccessors, fuelCost, trueMargin, tripProgress } from './Economy.js';
 
 export function getTier(id) {
     return BALANCE.vehicleTiers[id] ?? BALANCE.vehicleTiers[BALANCE.defaultVehicleTier];
@@ -10,11 +10,17 @@ export function getTier(id) {
 export const DEFAULT_TIER = getTier(BALANCE.defaultVehicleTier);
 
 // Expected net credits per day from one route with a tier's freighter, using
-// the same trip maths as the game's economy (no warehouse bonus).
-export function tierDailyNet(route, tier) {
+// the same trip maths and dispatch modifiers as the game's economy (no
+// warehouse bonus): margin x capacity - fuel at tripProgress per day.
+export function tierDailyNet(route, tier, eventManager = null) {
     if (!route) return 0;
     const freighter = { capacity: tier.capacity, speed: tier.speed };
-    return netPerTrip(route, freighter) * tripProgress(route.path, freighter.speed);
+    const events = eventAccessors(route, eventManager);
+    const margin = trueMargin(route, eventManager);
+    return (
+        (margin * freighter.capacity - fuelCost(route.path, events.fuel)) *
+        tripProgress(route.path, freighter.speed, events.speed)
+    );
 }
 
 /**
@@ -23,7 +29,7 @@ export function tierDailyNet(route, tier) {
  * payback (daily net / cost) on the candidate route, with the cheapest tier as
  * tie-break/fallback. Returns null when nothing is affordable.
  */
-export function pickTier(credits, reserve, candidateRoute = null) {
+export function pickTier(credits, reserve, candidateRoute = null, eventManager = null) {
     const tiers = Object.values(BALANCE.vehicleTiers);
     const affordable = tiers.filter((tier) => tier.cost + reserve <= credits);
     if (affordable.length === 0) return null;
@@ -31,7 +37,7 @@ export function pickTier(credits, reserve, candidateRoute = null) {
     let best = null;
     let bestPayback = -Infinity;
     for (const tier of affordable) {
-        const payback = tierDailyNet(candidateRoute, tier) / tier.cost;
+        const payback = tierDailyNet(candidateRoute, tier, eventManager) / tier.cost;
         // Cheapest wins ties (also the fallback when there is no candidate route).
         if (payback > bestPayback || (payback === bestPayback && tier.cost < best.cost)) {
             best = tier;

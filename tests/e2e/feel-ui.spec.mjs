@@ -77,11 +77,14 @@ test('successful depot purchase re-triggers and clears the button pulse', async 
     await page.locator('#welcome-modal .start-button').click();
     await selectUnownedSystem(page);
 
+    // CSS animations run in real time: on a slow machine the 200ms pulse ends
+    // before it is checked. Stretch it so only the mocked fallback timer clears it.
+    await page.addStyleTag({
+        content: '.purchase-pulse { animation-duration: 60s !important; }',
+    });
     const button = page.locator('#btn-buy-depot');
     await button.click();
     await expect(button).toHaveClass(/purchase-pulse/);
-    // The fallback timer uses the mocked clock, so one step clears the class
-    // whether or not CSS animationend fires under fake time.
     await page.clock.runFor(300);
     await expect(button).not.toHaveClass(/purchase-pulse/);
 
