@@ -201,6 +201,8 @@ class Game {
             dayCache: new DayCache(),
             getSelected: () => this.uiManager.selectedSystem,
             openPlan: (toId) => this.planFromBestTrade(toId),
+            buyDepot: (systemIds, toId) => this.uiManager.buyDepotsForTrade(systemIds, toId),
+            cheapestTier: () => this.uiManager.cheapestShopTier(),
         });
         this.uiManager.setBestTradesPanel(this.bestTradesPanel);
 
@@ -514,6 +516,9 @@ class Game {
         }
 
         this.uiManager.updateStats();
+        // A day tick moves credits past tier prices: refresh the shop's
+        // affordability classes here or they go stale until the next click.
+        this.uiManager.refreshShop();
         this.uiManager.updateRouteList();
         this.uiManager.updateSelectedSystemUI();
         this.updateDrawerSummary();

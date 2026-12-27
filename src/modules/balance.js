@@ -10,7 +10,19 @@
 // the shared pickTier rule then bought scouts at every cash level and the greedy
 // band failed (0/20 wins); at 230000 charter-1 numbers return to 14/20 wins and
 // a 107.5 median win day. Liner keeps its original spec values.
+// The starter hull is a one-time charter offer, not a permanent tier: it is
+// only listed in the shop while the fleet is still the two free starter ships,
+// and it is excluded from the shared pickTier rule so rivals and fleet growth
+// keep using the original three tiers (and the balance bands stay calibrated).
 export const VEHICLE_TIERS = Object.freeze({
+    starter: Object.freeze({
+        id: 'starter',
+        cost: 50000,
+        capacity: 25,
+        speed: 1.5,
+        label: 'Starter Courier',
+        starterOnly: true,
+    }),
     scout: Object.freeze({ id: 'scout', cost: 230000, capacity: 50, speed: 1.5, label: 'Scout' }),
     hauler: Object.freeze({ id: 'hauler', cost: 240000, capacity: 100, speed: 1, label: 'Hauler' }),
     liner: Object.freeze({ id: 'liner', cost: 480000, capacity: 220, speed: 0.8, label: 'Liner' }),
@@ -27,6 +39,8 @@ export const CHARTERS = Object.freeze({
         target: 1500000,
         days: 120,
         minActiveRoutes: 0,
+        // AS-START:4: only the new-player charter gets the one-time courier.
+        starterOffer: true,
     }),
     express: Object.freeze({
         id: 'express',
@@ -92,6 +106,9 @@ export const BALANCE = Object.freeze({
     warehouseCost: 20000,
     // Alias for the default tier's price: every existing price hook reads this.
     vehicleCost: VEHICLE_TIERS[DEFAULT_VEHICLE_TIER].cost,
+    // AS-START:4: the starter courier is offered for the two free hulls only;
+    // fleet size is the flag, so no save field or migration is needed.
+    starterFleetSize: 2,
     exclusiveRightsCost: 150000,
 
     // Rival capital. "medium" starts with aiStartingCredits (easy x0.8, hard x1.2): it

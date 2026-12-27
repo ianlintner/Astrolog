@@ -33,7 +33,9 @@ test('tier buy panel: trade-off readout, scout purchase, liner failure and saved
 }) => {
     const { errors, dialogs } = await boot(page);
     const options = page.locator('#vehicle-tier-options [data-tier]');
-    await expect(options).toHaveCount(3);
+    // Three permanent tiers plus the new one-time starter courier offer.
+    await expect(options).toHaveCount(4);
+    await expect(page.locator('#vehicle-tier-options [data-tier="starter"]')).toBeVisible();
     await expect(page.locator('#vehicle-tier-options [data-tier="hauler"]')).toHaveAttribute(
         'aria-pressed',
         'true'
@@ -85,7 +87,10 @@ test('tier buy panel: trade-off readout, scout purchase, liner failure and saved
         fleet: window.__astrolog.vehicleManager.getCount(),
         tier: window.__astrolog.vehicleManager.vehicles.at(-1).tier,
     }));
-    expect(after.credits).toBe(before.credits - expected[0].cost);
+    const scoutCost = expected.find((row) => row.id === 'scout').cost;
+    expect(after.credits).toBe(before.credits - scoutCost);
+    // The one-time offer is retired as soon as the fleet leaves the starter size.
+    await expect(page.locator('#vehicle-tier-options [data-tier="starter"]')).toBeHidden();
     expect(after.fleet).toBe(before.fleet + 1);
     expect(after.tier).toBe('scout');
     await expect(page.locator('#vehicle-list')).toContainText('Scout');

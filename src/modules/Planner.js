@@ -9,6 +9,7 @@ import {
     tripDays,
     tripProgress,
 } from './Economy.js';
+import { BALANCE } from './balance.js';
 import { DEFAULT_TIER } from './VehicleTiers.js';
 
 // The stand-in freighter used when none is idle (matches VehicleManager's default).
@@ -19,6 +20,23 @@ const STAND_IN_VEHICLE = Object.freeze({
 });
 
 // ctx = { starSystemManager, gameState, vehicleManager, routeManager, marketPressure }
+
+// The systems a route from `from` to `to` still needs a depot at: every depot
+// rule asks "is there one here?", so the setup an affordable lane costs is one
+// depot per missing end, at the same price the Buy Depot button charges.
+export function depotsMissing(ctx, from, to) {
+    return [from, to].filter((s) => (ctx.gameState?.getDepotCount?.(s.id) ?? 0) === 0);
+}
+
+// Read-only view of gameState with one depot at each of `systemIds`, so a
+// preview can be priced exactly as it will run once those depots are built
+// (a depot changes nothing about a market, only whether the lane is allowed).
+function withDepots(gameState, systemIds) {
+    if (!gameState || typeof gameState.getDepotCount !== 'function') return gameState;
+    const view = Object.create(gameState);
+    view.getDepotCount = (id) => (systemIds.includes(id) ? 1 : gameState.getDepotCount(id));
+    return view;
+}
 
 function idleVehicle(ctx) {
     return ctx.vehicleManager?.getAvailableVehicles?.()[0] ?? null;
@@ -153,7 +171,7 @@ function buildOptions(ctx, from, to, path, vehicle) {
 function blockedReason(ctx, from, to, options, activeRoutes, hasIdleFreighter) {
     if (options.length === 0) return `No profitable good between ${from.name} and ${to.name}`;
 
-    const missing = [from, to].filter((s) => (ctx.gameState?.getDepotCount?.(s.id) ?? 0) === 0);
+    const missing = depotsMissing(ctx, from, to);
     if (missing.length > 0) return `Needs a depot at ${missing.map((s) => s.name).join(' and ')}`;
 
     const full = [from, to].filter(
@@ -180,12 +198,15 @@ function buildPreview(ctx, from, to, path, vehicle, hasIdleFreighter, activeRout
         tripDays: 0,
         fuel: 0,
         options: [],
+        depotsNeeded: 0,
     };
     if (from.id === to.id) return { ...base, reason: 'From and To systems must be different' };
     if (!path) return { ...base, reason: `No hyperlane path between ${from.name} and ${to.name}` };
 
     const options = buildOptions(ctx, from, to, path, vehicle);
     const reason = blockedReason(ctx, from, to, options, activeRoutes, hasIdleFreighter);
+    const missing = depotsMissing(ctx, from, to);
+    const depotsNeeded = missing.length;
     // Trip summary for the best option, with today's dispatch modifiers.
     const shown = { from: from.id, to: to.id, good: options[0]?.good ?? null, path };
     const events = eventAccessors(shown, ctx.eventManager);
@@ -198,6 +219,7 @@ function buildPreview(ctx, from, to, path, vehicle, hasIdleFreighter, activeRout
         fuel: fuelCost(path, events.fuel),
         speedMultiplier: events.speed,
         fuelMultiplier: events.fuel,
+        depotsNeeded,
         options,
     };
 }
@@ -264,16 +286,49 @@ function pathsFrom(starSystemManager, sourceId) {
     return order.slice(1).map((id) => ({ id, path: pathTo(id) }));
 }
 
-export function bestTradesFrom(ctx, systemId, { limit = 3, vehicle } = {}) {
+// Next step a trade row can offer, given the player's bank and the setup
+// (depots) the trade still needs. The shop's default selection is never the
+// cheapest tier, so the row names the tier the player must pick before buying.
+//
+// `hasIdleFreighter` is the planner's resolved idle flag: when a ship is already
+// idle the lane only costs its depots, so the next step must not demand a
+// freighter purchase the player does not need. Without a ship the row needs
+// both the depots and the cheapest tier the shop sells right now.
+function setupFor(trade, credits, cheapestTier, hasIdleFreighter) {
+    if (!(trade.depotsNeeded > 0)) return null;
+    const depotOutlay = trade.depotsNeeded * BALANCE.depotCost;
+    if (hasIdleFreighter) {
+        if (credits < depotOutlay) return null;
+        return { depotOutlay, tierCost: 0, tierLabel: null, needsFreighter: false };
+    }
+    if (!cheapestTier || credits < depotOutlay + cheapestTier.cost) return null;
+    return {
+        depotOutlay,
+        tierCost: cheapestTier.cost,
+        tierLabel: cheapestTier.label,
+        needsFreighter: true,
+    };
+}
+
+// Trades reachable from `systemId`, ranked: rows the player can press now
+// first (enabled Plan), then rows that are only an affordable depot away
+// (Plan opens the preview; the row offers the depot purchase as the next
+// step), then everything still blocked, each by its prospective daily net.
+// A depot-blocked lane is priced as it will run once its depot exists (a depot
+// opens the lane and changes no market), so the best affordable lane outranks
+// a cheaper lane that earns less, and the panel's Plan button leads to the
+// best row rather than sitting disabled behind "Needs a depot".
+export function bestTradesFrom(ctx, systemId, { limit = 3, vehicle, credits, cheapestTier } = {}) {
     const from = ctx.starSystemManager.getSystem(systemId);
     if (!from) return [];
     const resolved = resolveVehicle(ctx, vehicle);
     const activeRoutes = activePlayerRoutes(ctx);
+    const bank = Number.isFinite(credits) ? credits : (ctx.gameState?.credits ?? 0);
 
     const trades = [];
     for (const { id, path } of pathsFrom(ctx.starSystemManager, systemId)) {
         const to = ctx.starSystemManager.getSystem(id);
-        const preview = buildPreview(
+        let preview = buildPreview(
             ctx,
             from,
             to,
@@ -283,11 +338,58 @@ export function bestTradesFrom(ctx, systemId, { limit = 3, vehicle } = {}) {
             activeRoutes
         );
         if (preview.options.length === 0) continue;
+        // A depot setup is only offered when the depot is the whole obstacle:
+        // a lane that stays blocked after its depot is bought (port slots
+        // full, no idle freighter when the shop cannot supply one) must stay
+        // a plain blocked row, not advertise a purchase that does not open it.
+        let depotOpensLane = false;
+        if (preview.depotsNeeded > 0) {
+            // Preview once the missing depots exist so the lane is priced as it
+            // will run (a depot opens the lane and changes no market). The
+            // original preview's reason and depot count are kept so the row
+            // still says what it needs and stays actionable, whichever of the
+            // two previews succeeds.
+            const opened = buildPreview(
+                {
+                    ...ctx,
+                    gameState: withDepots(
+                        ctx.gameState,
+                        depotsMissing(ctx, from, to).map((system) => system.id)
+                    ),
+                },
+                from,
+                to,
+                path,
+                resolved.vehicle,
+                resolved.idle,
+                activeRoutes
+            );
+            // Opened means the lane is plannable once the depot is in place,
+            // or the only thing still missing is a freighter the shop sells
+            // (the setup buys that tier alongside the depot).
+            depotOpensLane = opened.ok || (opened.reason ?? '').startsWith('No idle freighter');
+            if (opened.ok) {
+                preview = {
+                    ...opened,
+                    ok: false,
+                    reason: preview.reason,
+                    depotsNeeded: preview.depotsNeeded,
+                };
+            }
+        }
         const { options, ...summary } = preview;
-        trades.push({ ...summary, ...options[0] });
+        const trade = { ...summary, ...options[0] };
+        const setup =
+            trade.ok || !depotOpensLane ? null : setupFor(trade, bank, cheapestTier, resolved.idle);
+        trades.push({ ...trade, setup });
     }
+    const rank = (trade) => (trade.ok ? 2 : trade.setup ? 1 : 0);
     trades.sort(
-        (a, b) => b.deltaNetPerDay - a.deltaNetPerDay || b.netPerDay - a.netPerDay || a.to - b.to
+        (a, b) =>
+            rank(b) - rank(a) ||
+            b.deltaNetPerDay - a.deltaNetPerDay ||
+            b.netPerDay - a.netPerDay ||
+            a.to - b.to
     );
     return trades.slice(0, Math.max(0, limit));
 }

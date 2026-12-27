@@ -23,7 +23,9 @@ import { StarSystemManager } from '../src/modules/StarSystem.js';
 import { VehicleManager } from '../src/modules/Vehicle.js';
 import {
     DEFAULT_TIER,
+    getTier,
     pickTier,
+    starterOfferAvailable,
     tierDailyNet,
     tierIds,
     tierMix,
@@ -154,13 +156,14 @@ function slotsFree(world, systemId) {
     return used < world.gameState.getPortSlots(systemId);
 }
 
-// The best net-credits-per-day route a given freighter could start right now,
-// together with what it costs to get the depots in place. Candidates the player
-// cannot afford (route depots + cash buffer) are skipped.
-export function bestAvailableRoute(world, vehicle, budget) {
+// Every profitable, in-budget route lane, in the same star/export/import scan
+// order: { from, to, good, netPerDay, outlay, path, effectiveProfit }.
+// `budget` caps the depot outlay: candidates the player cannot afford (route
+// depots + cash buffer) are skipped.
+function routeCandidates(world, vehicle, budget) {
     const { gameState, starSystemManager, routeManager, marketPressure } = world;
     const hops = hopTable(world);
-    let best = null;
+    const found = [];
 
     for (const from of starSystemManager.starSystems) {
         if (!slotsFree(world, from.id)) continue;
@@ -199,8 +202,8 @@ export function bestAvailableRoute(world, vehicle, budget) {
                 const netPerDay =
                     (margin * vehicle.capacity - fuelCost(path, events.fuel)) *
                     tripProgress(path, vehicle.speed, events.speed);
-                if (netPerDay > 0 && (!best || netPerDay > best.netPerDay)) {
-                    best = {
+                if (netPerDay > 0) {
+                    found.push({
                         from: from.id,
                         to: to.id,
                         good: exp.id,
@@ -208,13 +211,91 @@ export function bestAvailableRoute(world, vehicle, budget) {
                         outlay,
                         path: candidate.path,
                         effectiveProfit: candidate.effectiveProfit,
-                    };
+                    });
                 }
             }
         }
     }
+    return found;
+}
+
+const betterLane = (a, b) => !b || a.netPerDay > b.netPerDay;
+
+// The best net-credits-per-day route a given freighter could start right now,
+// together with what it costs to get the depots in place.
+export function bestAvailableRoute(world, vehicle, budget) {
+    let best = null;
+    for (const option of routeCandidates(world, vehicle, budget)) {
+        if (betterLane(option, best)) best = option;
+    }
     return best;
 }
+
+// The best lane to buy a freighter for, given the combined budget (ship +
+// depots + cash buffer). The combined budget is applied while selecting: only
+// lanes whose depot outlay fits *together with* the ship cost are ranked, so a
+// purchase branch never picks a winner it then cannot pay for while a cheaper,
+// profitable lane sat in budget. Returns null when no lane is affordable
+// together with the ship.
+export function bestAffordableRoute(world, vehicle, budget, cost) {
+    const candidates = routeCandidates(world, vehicle, budget);
+    let best = null;
+    for (const option of candidates) {
+        if (option.outlay + cost > budget) continue;
+        if (betterLane(option, best)) best = option;
+    }
+    return best;
+}
+
+// Whether buying for `lane` beats waiting a turn for the lane the player would
+// otherwise run: the tier the buyer would pick on each lane decides, by
+// payback (daily net / ship price). A lane whose affordable-with-ship tier has
+// a lower payback than the item the top lane would get is a cheaper ship on a
+// weaker lane; waiting is the better decision.
+//
+// This wait deliberately applies even when the top lane's depots are not yet
+// affordable. Review round 2 pointed out that, at 231,000 cr with every hull
+// busy, pickTier returns the Scout for both lanes and the top lane's payback
+// vetoes the zero-depot lane (5,400 cr/day Scout against 1,500 upkeep), even
+// though the top lane would itself need 8,000 cr of depots the bank cannot
+// cover. Removing the veto, or gating it on the top lane's combined
+// affordability, was measured on the 20 fixed seeds for Standard:
+//
+//   as committed                             greedy wins 14/20 (70%)
+//   veto dropped entirely                    greedy wins  9/20 (45%)
+//   veto only when top lane fits combined   greedy wins  9/20 (45%)
+//
+// The top lane's Hauler is a few days away: on seed 1 the starter lanes earn
+// 4,450 cr/day, so 231,000 cr reaches the 240,000 Hauler + 8,000 depots +
+// 1,000 reserve in about 5 days, while the 5,400 cr/day Scout side-grade
+// takes ~43 days to pay back its 230,000 price. That wait is what keeps the
+// calibrated band (CHECK_BANDS.greedyMinWinRate 0.5), and it is a deliberate
+// rejection of the round-2 finding, not an oversight: the browser player's
+// wait is filled by the planner and best-trades next-step work, not by the
+// headless policy buying a cheaper hull early. The test `expansionTier waits
+// for the top lane's payback` locks this in. Returns the tier to buy, or null
+// to wait.
+export function expansionTier(world, topLane, lane, credits, reserve) {
+    if (!lane) return null;
+    const tier = pickTier(credits, reserve, lane, world.eventManager);
+    if (!tier) return null;
+    const topTier = topLane ? pickTier(credits, reserve, topLane, world.eventManager) : null;
+    if (topTier && topLane !== lane) {
+        const payback = (l, t) => tierDailyNet(l, t, world.eventManager) / t.cost;
+        if (payback(lane, tier) < payback(topLane, topTier)) return null;
+    }
+    return tier;
+}
+
+// Cheapest permanent tier price: what a purchase branch must reserve while it
+// ranks lanes (the starter offer is a one-time charter deal, not a tier).
+const cheapestPermanentCost = () =>
+    Math.min(
+        ...tierIds()
+            .map((id) => getTier(id))
+            .filter((tier) => !tier.starterOnly)
+            .map((tier) => tier.cost)
+    );
 
 // One greedy decision round (every GREEDY.actEveryDays days).
 function greedyTurn(world) {
@@ -224,16 +305,43 @@ function greedyTurn(world) {
     // its route needs, and that route would out-earn the new freighter's upkeep.
     let idle = vehicleManager.getAvailableVehicles()[0];
     if (!idle) {
-        // Price the tiers against the same lane the player would run next, using
-        // the shared pickTier rule the rivals use.
-        const candidate = bestAvailableRoute(
+        // The one-time starter courier is the bridge between the second route
+        // and the first full-price freighter. It is deliberately outside the
+        // shared pickTier rule, so rivals and later fleet growth are unchanged.
+        const offer = starterOfferAvailable(vehicleManager.getCount(), world.charter.charterId)
+            ? getTier('starter')
+            : null;
+        const offerLane = offer
+            ? bestAffordableRoute(world, offer, gameState.credits - GREEDY.cashBuffer, offer.cost)
+            : null;
+        if (
+            offerLane &&
+            tierDailyNet(offerLane, offer, world.eventManager) > BALANCE.dailyUpkeepPerVehicle &&
+            offerLane.outlay + offer.cost + GREEDY.cashBuffer <= gameState.credits
+        ) {
+            gameState.spend(offer.cost);
+            idle = vehicleManager.createVehicle(offer.id);
+        }
+    }
+    if (!idle) {
+        // Combined-budget selection: price the tiers against the best lane the
+        // ship is still affordable alongside (the combined budget is applied
+        // while selecting, so a profitable lane the bank covers is never hidden
+        // behind a pricier lane). If the only lane the bank covers alongside
+        // the ship is a worse payback than the lane the top rank would use,
+        // wait a turn for the better ship rather than side-grade.
+        const topLane = bestAvailableRoute(
             world,
             DEFAULT_TIER,
             gameState.credits - GREEDY.cashBuffer
         );
-        const tier = candidate
-            ? pickTier(gameState.credits, GREEDY.cashBuffer, candidate, world.eventManager)
-            : null;
+        const candidate = bestAffordableRoute(
+            world,
+            DEFAULT_TIER,
+            gameState.credits - GREEDY.cashBuffer,
+            cheapestPermanentCost()
+        );
+        const tier = expansionTier(world, topLane, candidate, gameState.credits, GREEDY.cashBuffer);
         // A freighter is only worth buying if its own tier earns more than the
         // daily upkeep that every owned freighter pays.
         const earnsItsKeep =

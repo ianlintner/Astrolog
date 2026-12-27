@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { createWorld } from '../../scripts/sim.mjs';
 import { fuelCost, netDailyIncome, netPerTrip, tripDays } from '../../src/modules/Economy.js';
 import { bestTradesFrom, previewRoute } from '../../src/modules/Planner.js';
+import { BALANCE } from '../../src/modules/balance.js';
 
 const SEED = 7;
 
@@ -39,6 +40,25 @@ function findPair(world, accept = () => true) {
 function giveDepots(world, ...ids) {
     for (const id of ids) world.gameState.addDepot(id);
 }
+
+test('best trades put actionable routes ahead of depot-blocked ones', () => {
+    const world = freshWorld(42);
+    const { from, to } = findPair(world, (f, t) => profitableGoods(f, t).length > 0);
+    // Only the origin has a depot: routes to `to` are actionable, all others
+    // are blocked by "Needs a depot" even if their delta would rank higher.
+    giveDepots(world, from.id);
+    const rows = bestTradesFrom(world, from.id, { limit: 8 });
+    const blocked = rows.filter((r) => !r.ok);
+    if (blocked.length > 0) {
+        assert.ok(rows[0].ok, 'the first row must be pressable');
+        const firstBlocked = rows.findIndex((r) => !r.ok);
+        assert.ok(
+            rows.slice(0, firstBlocked).every((r) => r.ok),
+            'all actionable rows must precede blocked ones'
+        );
+        assert.ok(blocked.every((r) => r.depotsNeeded >= 1));
+    }
+});
 
 test('options[0] equals what the game computes for the created route', () => {
     const world = freshWorld();
@@ -394,6 +414,83 @@ test("bestTradesFrom ranks by prospective delta, not today's margin", () => {
         assert.ok(
             trades[i - 1].deltaNetPerDay >= trades[i].deltaNetPerDay,
             'prospective deltas must be sorted descending'
+        );
+    }
+});
+
+// A row whose only blocker is an affordable depot must offer the next step
+// (Buy depot) instead of a disabled Plan button: the row keeps its real
+// reason and depot count, and is priced as it will run once the depot exists.
+test('bestTradesFrom offers an affordable depot setup as the next step', () => {
+    const world = freshWorld(42);
+    const start = 0;
+    const depotCost = BALANCE.depotCost;
+    const scout = BALANCE.vehicleTiers.scout;
+    // A bank that covers one depot and nothing else: with an idle freighter
+    // already parked, the lane costs only its depots, so it is actionable.
+    const trades = bestTradesFrom(world, start, {
+        limit: 12,
+        credits: depotCost,
+        cheapestTier: scout,
+    });
+    const row = trades.find((t) => t.depotsNeeded > 0 && t.setup);
+    assert.ok(row, 'an affordable depot must yield an enabled next step');
+    assert.equal(row.ok, false);
+    assert.match(row.reason, /^Needs a depot at /);
+    assert.equal(row.setup.depotOutlay, row.depotsNeeded * depotCost);
+    assert.equal(row.setup.needsFreighter, false);
+    assert.equal(row.setup.tierCost, 0);
+    assert.equal(row.setup.tierLabel, null);
+    // The opened preview keeps the depot count: the row still reports setup.
+    assert.equal(row.depotsNeeded, row.setup.depotOutlay / depotCost);
+    // Below the depot price the row stays genuinely blocked.
+    const broke = bestTradesFrom(world, start, {
+        limit: 12,
+        credits: depotCost - 1,
+        cheapestTier: scout,
+    });
+    assert.equal(
+        broke.some((t) => t.setup),
+        false
+    );
+});
+
+test('bestTradesFrom setup with no idle freighter needs the cheapest tier too', () => {
+    const world = freshWorld(42);
+    // No idle ship: the planner sees an empty idle list.
+    const noIdle = {
+        ...world,
+        vehicleManager: { getAvailableVehicles: () => [] },
+    };
+    const start = 0;
+    const depotCost = BALANCE.depotCost;
+    const scout = BALANCE.vehicleTiers.scout;
+    const depotOnly = bestTradesFrom(noIdle, start, {
+        limit: 12,
+        credits: depotCost,
+        cheapestTier: scout,
+    });
+    assert.equal(
+        depotOnly.some((t) => t.setup),
+        false,
+        'no ship: a depot-only setup must not be offered'
+    );
+    const withShip = bestTradesFrom(noIdle, start, {
+        limit: 12,
+        credits: depotCost + scout.cost,
+        cheapestTier: scout,
+    }).filter((t) => t.depotsNeeded > 0);
+    if (withShip.length > 0) {
+        for (const trade of withShip) {
+            if (!trade.setup) continue;
+            assert.equal(trade.setup.needsFreighter, true);
+            assert.equal(trade.setup.tierCost, scout.cost);
+            assert.equal(trade.setup.tierLabel, scout.label);
+            assert.equal(trade.setup.depotOutlay, trade.depotsNeeded * depotCost);
+        }
+        assert.ok(
+            withShip.some((t) => t.setup),
+            'a funded depot+tier setup is actionable'
         );
     }
 });

@@ -14,7 +14,7 @@ import {
 import { renderSelectedSystem, depotPurchaseBlock } from './SelectedSystemPanel.js';
 import { bestTradesFrom } from './Planner.js';
 import { bestComparisonRoute, tierTradeoffs } from './TierBuyPanel.js';
-import { getTier } from './VehicleTiers.js';
+import { availableTierIds, getTier } from './VehicleTiers.js';
 import { resultText } from './CharterCopy.js';
 
 export class UIManager {
@@ -236,6 +236,9 @@ export class UIManager {
                 vehicleManager: this.vehicleManager,
                 routeManager: this.routeManager,
                 selectedTierId: this.selectedTierId,
+                // The shop's tier list depends on the charter: without this
+                // the hint names the courier an Express charter never offers.
+                charterId: this.charter?.charterId ?? BALANCE.defaultCharter,
             },
         });
     }
@@ -253,6 +256,52 @@ export class UIManager {
     // The best-trades panel is a focused module; UIManager only wires refresh calls.
     setBestTradesPanel(panel) {
         this.bestTradesPanel = panel;
+    }
+
+    // Shop tiers the active charter offers at the current fleet size: the
+    // cheapest one is what a trade row's "Buy depot" step has to afford.
+    cheapestShopTier() {
+        const ids = availableTierIds(
+            this.vehicleManager.getCount(),
+            this.charter?.charterId ?? BALANCE.defaultCharter
+        );
+        return ids.map((id) => getTier(id)).sort((a, b) => a.cost - b.cost)[0] ?? null;
+    }
+
+    // Buy the depots a best-trades row still needs (one per missing end) and
+    // leave the row ready to plan. Same toast/sfx/onboarding path as the Buy
+    // Depot button; nothing is bought that the balance cannot cover.
+    buyDepotsForTrade(systemIds, toId) {
+        // Older callers pass the destination star only; keep that contract so
+        // the row's depot step always bought at least the star it names.
+        if (!Array.isArray(systemIds) && Number.isFinite(systemIds)) {
+            toId = systemIds;
+            systemIds = null;
+        }
+        const ids = Array.isArray(systemIds)
+            ? systemIds
+            : Number.isFinite(toId)
+              ? [toId]
+              : this.selectedSystem
+                ? [this.selectedSystem.id]
+                : [];
+        const bought = [];
+        for (const id of ids) {
+            const system = this.starSystemManager.getSystem(id);
+            if (!system || this.gameState.getDepotCount(id) > 0) continue;
+            if (!this.gameState.spend(BALANCE.depotCost)) {
+                toast('Not enough credits!', 'error');
+                this.sfx('error');
+                break;
+            }
+            this.gameState.addDepot(id);
+            bought.push(system.name);
+        }
+        if (bought.length === 0) return;
+        toast(`Depot purchased at ${bought.join(' and ')}.`, 'success');
+        this.sfx('purchase');
+        this.notifyOnboarding('depot', { depotCount: this.gameState.getTotalDepots() });
+        this.updateAll();
     }
 
     setCharter(charter) {
@@ -304,6 +353,11 @@ export class UIManager {
     }
 
     selectVehicleTier(tierId) {
+        const ids = availableTierIds(
+            this.vehicleManager.getCount(),
+            this.charter?.charterId ?? BALANCE.defaultCharter
+        );
+        if (!ids.includes(tierId)) return;
         const tier = getTier(tierId);
         this.selectedTierId = tier.id;
         this.refreshTierPanel();
@@ -327,6 +381,15 @@ export class UIManager {
     }
 
     refreshTierPanel() {
+        const ids = availableTierIds(
+            this.vehicleManager.getCount(),
+            this.charter?.charterId ?? BALANCE.defaultCharter
+        );
+        // Keep the shop's default selection (hauler) unless the saved choice
+        // is gone; the starter courier is offered as an extra visible option,
+        // never silently selected for the player.
+        if (!ids.includes(this.selectedTierId))
+            this.selectedTierId = ids.includes('hauler') ? 'hauler' : ids[0];
         const tier = getTier(this.selectedTierId);
         this.selectedTierId = tier.id;
         const name = document.getElementById('vehicle-tier-name');
@@ -344,16 +407,20 @@ export class UIManager {
         }
         if (options) {
             for (const option of options.querySelectorAll('[data-tier]')) {
+                const available = ids.includes(option.dataset.tier);
+                option.hidden = !available;
                 option.setAttribute('aria-pressed', String(option.dataset.tier === tier.id));
                 option.classList.toggle(
                     'tier-unaffordable',
-                    this.gameState.credits < getTier(option.dataset.tier).cost
+                    available && this.gameState.credits < getTier(option.dataset.tier).cost
                 );
             }
         }
         if (!readout) return;
         const route = this.comparisonRoute();
-        const rows = tierTradeoffs(route, this.eventManager ?? null);
+        const rows = tierTradeoffs(route, this.eventManager ?? null).filter((row) =>
+            ids.includes(row.id)
+        );
         const net = (row) => `${row.netPerDay >= 0 ? '+' : ''}${this.formatNumber(row.netPerDay)}`;
         const compact = (value) => `${Math.floor(value / 1000)}k`;
         readout.innerHTML = rows
@@ -531,6 +598,14 @@ export class UIManager {
 
     buyVehicle(button) {
         const tier = getTier(this.selectedTierId);
+        const ids = availableTierIds(
+            this.vehicleManager.getCount(),
+            this.charter?.charterId ?? BALANCE.defaultCharter
+        );
+        if (!ids.includes(tier.id)) {
+            toast('That freighter is no longer available.', 'error');
+            return;
+        }
         if (!this.gameState.spend(tier.cost)) {
             toast('Not enough credits!', 'error');
             this.sfx('error');
@@ -648,6 +723,15 @@ export class UIManager {
         this.updateExclusiveRouteSelector();
         this.updateAICompetitors();
         this.updateCharter();
+    }
+
+    // A day tick moves credits past tier prices: refresh the shop's
+    // affordability classes after any state change (purchase, day tick,
+    // reload) or they go stale until the next click. Kept separate from
+    // updateStats so callers that only need the counters do not rerun the
+    // best-trades comparison twice.
+    refreshShop() {
+        this.refreshTierPanel();
     }
 
     // Semantic HUD colour: warning (amber) for a positive-but-thin buffer,
