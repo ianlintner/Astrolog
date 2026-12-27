@@ -1831,6 +1831,13 @@ button:active {
     gap: 4px;
     margin-top: 6px;
 }
+/* An empty dispatch row is dead 6px in the charter HUD: on day 1 there are no
+   beacons, and that margin alone pushed the planner to 722px on the 720px
+   fold. Collapse it when empty so the fold budget never depends on dispatch
+   timing. */
+#event-chips:empty {
+    display: none;
+}
 .event-chip {
     display: inline-block;
     padding: 2px 5px;
