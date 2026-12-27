@@ -86,6 +86,27 @@ test('kept labels always draw, even when they overlap and zoom is low', () => {
     );
 });
 
+test('excludedRects hide ordinary labels but never kept labels', () => {
+    const toast = { left: 80, top: 20, right: 260, bottom: 70 };
+    const drawn = layoutLabels(
+        [
+            candidate('under-toast', 170, 60),
+            candidate('far', 700, 60),
+            candidate('owned-under-toast', 170, 60, true),
+        ],
+        { excludedRects: [toast] }
+    );
+    assert.deepEqual(
+        drawn.map((item) => item.id),
+        ['far', 'owned-under-toast']
+    );
+    // Omitted excludedRects preserves the original behaviour.
+    assert.deepEqual(
+        layoutLabels([candidate('a', 170, 60)]).map((item) => item.id),
+        ['a']
+    );
+});
+
 test('a kept label reserves its box against normal labels at high zoom', () => {
     const drawn = layoutLabels([
         candidate('normal-first', 100, 50),

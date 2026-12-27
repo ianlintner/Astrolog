@@ -1,10 +1,18 @@
 // Renderer.js - Canvas rendering engine
-import { clampLabelBox, estimateLabelWidth, LABEL_FONT_SIZE, layoutLabels } from './LabelLayout.js';
+import {
+    boxesOverlap,
+    clampLabelBox,
+    estimateLabelWidth,
+    LABEL_FONT_SIZE,
+    layoutLabels,
+} from './LabelLayout.js';
 import { aiRouteStyle, routeColorForGood, routeLegend } from './RouteColors.js';
 import { tripProgress } from './Economy.js';
 import { pointOnPath, visualPosition } from './Motion.js';
 import { tierMarker } from './TierBuyPanel.js';
 import {
+    bakeNebulaCanvas,
+    createNebulae,
     createStarfield,
     hexToRgba,
     starAppearanceForColor,
@@ -54,6 +62,12 @@ export class Renderer {
         // pill expands it. Desktop keeps the old always-expanded behaviour.
         this.legendExpanded = !this.touchMode && this.logicalWidth > 600;
 
+        this.eventManager = null;
+        this.nebulae = createNebulae(STARFIELD_SEED);
+        this.nebulaCanvas = bakeNebulaCanvas(this.nebulae, this.logicalWidth, this.logicalHeight);
+        this.nebulaWidth = this.logicalWidth;
+        this.nebulaHeight = this.logicalHeight;
+
         // Procedural art is generated once. Both caches are keyed so panning and
         // zooming never allocate gradients or re-measure label text per frame.
         this.starfield = createStarfield(STARFIELD_SEED);
@@ -80,6 +94,22 @@ export class Renderer {
         this.dpr = dpr;
         const isCompact = width <= 600 || this.touchMode;
         if (wasCompact !== isCompact) this.legendExpanded = !isCompact;
+        if (width !== this.nebulaWidth || height !== this.nebulaHeight) {
+            this.nebulaWidth = width;
+            this.nebulaHeight = height;
+            this.nebulaCanvas = bakeNebulaCanvas(this.nebulae, width, height);
+        }
+    }
+
+    setEventManager(eventManager) {
+        this.eventManager = eventManager;
+    }
+
+    // Re-seed the baked gas clouds when a world is regenerated. DOM-free in
+    // Node: keep the data, skip the offscreen canvas.
+    resetBackdrop(seed) {
+        this.nebulae = createNebulae(Number.isFinite(seed) ? seed : STARFIELD_SEED);
+        this.nebulaCanvas = bakeNebulaCanvas(this.nebulae, this.nebulaWidth, this.nebulaHeight);
     }
 
     get width() {
@@ -224,6 +254,7 @@ export class Renderer {
         this.renderActiveRoutes(ctx);
         this.renderAIRoutes(ctx);
         this.renderStarSystems(ctx);
+        this.renderBeacons(ctx);
         this.renderPlan(ctx);
 
         ctx.restore();
@@ -241,6 +272,19 @@ export class Renderer {
         const { tile, layers } = this.starfield;
         const width = this.logicalWidth;
         const height = this.logicalHeight;
+        if (this.nebulaCanvas) {
+            // One baked blit (plus wrapping copies) instead of per-frame
+            // gradients; the clouds drift at a fraction of the camera pan.
+            const factor = 0.05;
+            const offsetX = wrap(-this.camera.x * factor, width || 1);
+            const offsetY = wrap(-this.camera.y * factor, height || 1);
+            ctx.drawImage(this.nebulaCanvas, offsetX, offsetY);
+            if (offsetX > 0) ctx.drawImage(this.nebulaCanvas, offsetX - width, offsetY);
+            if (offsetY > 0) ctx.drawImage(this.nebulaCanvas, offsetX, offsetY - height);
+            if (offsetX > 0 && offsetY > 0) {
+                ctx.drawImage(this.nebulaCanvas, offsetX - width, offsetY - height);
+            }
+        }
         for (const layer of layers) {
             const offsetX = wrap(-this.camera.x * layer.factor, tile);
             const offsetY = wrap(-this.camera.y * layer.factor, tile);
@@ -297,12 +341,26 @@ export class Renderer {
         if (!event || !Number.isFinite(event.earned)) return;
         const system = this.starSystemManager.starSystems[event.to];
         if (!system) return;
-        this.floaters.push({
-            x: system.x,
-            y: system.y,
-            amount: event.earned,
-            born: Date.now(),
-        });
+        const now = Date.now();
+        const existing = this.floaters.find(
+            (floater) => floater.id === system.id && now - floater.born < 800
+        );
+        if (existing) {
+            // Same system within 800ms: one summed readout, not a stack of
+            // overlapping numbers.
+            existing.amount += event.earned;
+            existing.born = now;
+            existing.count += 1;
+        } else {
+            this.floaters.push({
+                id: system.id,
+                x: system.x,
+                y: system.y,
+                amount: event.earned,
+                born: now,
+                count: 1,
+            });
+        }
         this.totalDeliveryFloaters += 1;
         if (this.floaters.length > 24) this.floaters.shift();
     }
@@ -311,7 +369,12 @@ export class Renderer {
         const lifetime = 1000;
         const now = Date.now();
         this.floaters = this.floaters.filter((floater) => now - floater.born < lifetime);
+        // Vertical stagger per system so multiple concurrent systems never
+        // smear their readouts over each other.
+        const lanes = new Map();
         for (const floater of this.floaters) {
+            const lane = lanes.get(floater.id) ?? 0;
+            lanes.set(floater.id, lane + 1);
             const age = Math.max(0, Math.min(1, (now - floater.born) / lifetime));
             const point = this.worldToScreen(floater.x, floater.y);
             ctx.save();
@@ -319,7 +382,11 @@ export class Renderer {
             ctx.fillStyle = '#8dff9f';
             ctx.font = 'bold 13px Courier New';
             ctx.textAlign = 'center';
-            ctx.fillText(`+${Math.floor(floater.amount)} cr`, point.x, point.y - 14 - age * 28);
+            ctx.fillText(
+                `+${Math.floor(floater.amount)} cr`,
+                point.x,
+                point.y - 14 - lane * 16 - age * 28
+            );
             ctx.restore();
         }
     }
@@ -374,7 +441,9 @@ export class Renderer {
 
                 // Draw vehicle at its smoothly interpolated VISUAL position.
                 // vehicle.position (simulation state) is never mutated here.
-                const perDay = tripProgress(route.path, vehicle.speed);
+                // Storms slow the visual trip exactly as they slow the sim.
+                const events = this.eventManager?.speedMultiplier(route) ?? 1;
+                const perDay = tripProgress(route.path, vehicle.speed, events);
                 const drawnFraction = visualPosition(vehicle.position, perDay, this.dayProgress);
                 const { x: vx, y: vy } = pointOnPath(
                     route.path,
@@ -388,15 +457,61 @@ export class Renderer {
                 });
 
                 const marker = tierMarker(vehicle.tier);
-                ctx.fillStyle = marker.color;
-                ctx.beginPath();
-                ctx.arc(vx, vy, marker.radius, 0, Math.PI * 2);
-                ctx.fill();
-                ctx.strokeStyle = color;
-                ctx.lineWidth = 1;
-                ctx.stroke();
+                const heading = this.headingOnPath(route.path, drawnFraction);
+                this.drawShip(ctx, vx, vy, heading, marker, vehicle.tier);
             }
         });
+    }
+
+    // Heading of the current path segment: ships point where they are going,
+    // never where they came from. Pure maths, no DOM.
+    headingOnPath(path, fraction) {
+        if (!Array.isArray(path) || path.length < 2) return 0;
+        const systems = this.starSystemManager.starSystems;
+        const segments = path.length - 1;
+        const index = Math.min(segments - 1, Math.floor(fraction * segments));
+        const from = systems?.[path[index]];
+        const to = systems?.[path[index + 1]];
+        if (!from || !to) return 0;
+        return Math.atan2(to.y - from.y, to.x - from.x);
+    }
+
+    // Three distinct silhouettes, rotated to the travel heading, legible at
+    // zoom 1 without opening a sidebar. Scout = dart, hauler = broad chevron,
+    // liner = twin-hull barge.
+    drawShip(ctx, x, y, heading, marker, tierId, outline = null) {
+        const tier = String(tierId ?? '').toLowerCase();
+        const shape = tier === 'hauler' ? 'hauler' : tier === 'liner' ? 'liner' : 'scout';
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(heading);
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = outline ?? 'rgba(2,10,14,0.9)';
+        ctx.lineWidth = 2;
+        ctx.fillStyle = marker.color;
+        ctx.beginPath();
+        if (shape === 'scout') {
+            ctx.moveTo(8, 0);
+            ctx.lineTo(-5, 4.5);
+            ctx.lineTo(-2, 0);
+            ctx.lineTo(-5, -4.5);
+        } else if (shape === 'hauler') {
+            ctx.moveTo(7, 0);
+            ctx.lineTo(-4, 7);
+            ctx.lineTo(-2, 0);
+            ctx.lineTo(-4, -7);
+        } else {
+            ctx.moveTo(8, 2.5);
+            ctx.lineTo(-6, 2.5);
+            ctx.lineTo(-3, 0);
+            ctx.lineTo(-6, -2.5);
+            ctx.lineTo(8, -2.5);
+            ctx.lineTo(4, 0);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
     }
 
     renderAIRoutes(ctx) {
@@ -432,7 +547,8 @@ export class Renderer {
 
                     // Draw AI vehicle at an interpolated visual position only.
                     if (!route.path || route.path.length < 2) return;
-                    const perDay = tripProgress(route.path, vehicle.speed);
+                    const events = this.eventManager?.speedMultiplier(route) ?? 1;
+                    const perDay = tripProgress(route.path, vehicle.speed, events);
                     const drawnFraction = visualPosition(
                         vehicle.position,
                         perDay,
@@ -444,10 +560,14 @@ export class Renderer {
                         drawnFraction
                     );
 
-                    ctx.fillStyle = style.color;
-                    ctx.beginPath();
-                    ctx.arc(vx, vy, 3, 0, Math.PI * 2);
-                    ctx.fill();
+                    this.drawShip(
+                        ctx,
+                        vx,
+                        vy,
+                        this.headingOnPath(route.path, drawnFraction),
+                        { color: style.color },
+                        vehicle.tier
+                    );
                 }
             });
         });
@@ -505,6 +625,29 @@ export class Renderer {
                 ctx.strokeRect(x - 12, y - 12, 24, 24);
             }
 
+            // Visual hub tiers: a depot ring plus one chevron notch per
+            // warehouse level makes developed hubs readable at a glance.
+            if (hasDepot) {
+                const notches = Math.min(4, this.gameState.getWarehouseCount(system.id));
+                ctx.strokeStyle = 'rgba(109,255,138,0.5)';
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.arc(x, y, 16, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.lineWidth = 2;
+                ctx.strokeStyle = '#67e8f9';
+                for (let i = 0; i < notches; i++) {
+                    const angle = -Math.PI / 2 + (i * Math.PI * 2) / 4;
+                    const nx = x + Math.cos(angle) * 19;
+                    const ny = y + Math.sin(angle) * 19;
+                    ctx.beginPath();
+                    ctx.moveTo(nx - 2, ny - 2);
+                    ctx.lineTo(nx + 2, ny);
+                    ctx.lineTo(nx - 2, ny + 2);
+                    ctx.stroke();
+                }
+            }
+
             // Rival depots: dashed ring in that rival's lane colour.
             const rivalIndex = this.rivalSystems.get(system.id);
             if (rivalIndex !== undefined) {
@@ -544,18 +687,75 @@ export class Renderer {
         });
     }
 
+    // Active dispatch modifiers get a pulsing ring on their target system:
+    // amber for booms/contracts/crises/rivals, magenta-red for storms.
+    renderBeacons(ctx) {
+        const beacons = this.eventManager?.getActiveBeacons?.() ?? [];
+        if (!beacons.length) return;
+        const pulse = 0.5 + 0.5 * Math.sin(Date.now() / 380);
+        for (const beacon of beacons) {
+            const system = this.starSystemManager.starSystems[beacon.systemId];
+            if (!system) continue;
+            const storm = !!beacon.isStorm;
+            ctx.save();
+            ctx.strokeStyle = storm
+                ? `rgba(255,80,160,${0.4 + pulse * 0.5})`
+                : `rgba(255,190,80,${0.35 + pulse * 0.5})`;
+            ctx.lineWidth = storm ? 2.5 : 2;
+            ctx.beginPath();
+            ctx.arc(system.x, system.y, 24 + pulse * 5, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.globalAlpha = 0.5;
+            ctx.beginPath();
+            ctx.arc(system.x, system.y, 30 + pulse * 6, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+        }
+    }
+
+    // Screen bounds of live (non-leaving) toasts, in canvas-local CSS pixels.
+    // Toast DOM sits outside the canvas, so translate by the canvas rect.
+    liveToastRects() {
+        if (typeof document === 'undefined') return [];
+        const container = document.getElementById('toasts');
+        if (!container) return [];
+        const canvasRect = this.canvas.getBoundingClientRect();
+        return [...container.querySelectorAll('.toast:not(.toast-leaving)')]
+            .map((node) => {
+                const rect = node.getBoundingClientRect();
+                return {
+                    left: rect.left - canvasRect.left,
+                    top: rect.top - canvasRect.top,
+                    right: rect.right - canvasRect.left,
+                    bottom: rect.bottom - canvasRect.top,
+                };
+            })
+            .filter((rect) => rect.right > 0 && rect.left < this.logicalWidth);
+    }
+
     // Labels are drawn in screen space so they never scale below 12 px. Below
     // the zoom floor only selected/owned systems keep a label.
     renderLabels(ctx) {
         const width = this.logicalWidth;
         const height = this.logicalHeight;
-        // Keep labels clear of the HUD buttons and the legend pill/panel.
+        const toastRects = this.liveToastRects();
+        const liveToastBottom = toastRects.length
+            ? Math.max(...toastRects.map((r) => r.bottom))
+            : 0;
+        const compact = width <= 600 || this.touchMode;
+        // On a phone every label must clear the toast band; on desktop only
+        // excluded ordinary labels and shifted kept labels need to.
+        const labelTop = compact ? Math.max(58, liveToastBottom + 6) : 52;
         const legend = this.legendHitBox();
         const insets = {
             margin: 4,
-            top: 52,
+            top: labelTop,
             bottom: legend ? Math.max(0, height - legend.top) + 8 : 8,
         };
+        const maxBottom = Math.max(
+            insets.margin + insets.top,
+            height - insets.margin - insets.bottom
+        );
         const candidates = [];
 
         for (const system of this.starSystemManager.starSystems) {
@@ -574,29 +774,51 @@ export class Renderer {
             const baseline = point.y - (keep ? 21 : 16);
             const labelWidth = this.labelWidth(system.name);
 
+            let box = clampLabelBox(
+                {
+                    left: point.x - labelWidth / 2,
+                    right: point.x + labelWidth / 2,
+                    top: baseline - LABEL_FONT_SIZE - 4,
+                    bottom: baseline,
+                },
+                width,
+                height,
+                insets
+            );
+
+            if (!compact && keep) {
+                // Desktop: kept labels always draw, so move a colliding one
+                // below the toast band rather than hiding it.
+                for (const rect of toastRects) {
+                    if (!boxesOverlap(rect, box, 3)) continue;
+                    const boxHeight = box.bottom - box.top;
+                    const shiftedTop = Math.min(rect.bottom + 4, maxBottom - boxHeight);
+                    box = {
+                        left: box.left,
+                        top: shiftedTop,
+                        right: box.right,
+                        bottom: shiftedTop + boxHeight,
+                    };
+                }
+            }
+
             candidates.push({
                 id: system.id,
                 text: system.name,
                 x: point.x,
                 y: baseline,
                 keep,
-                box: clampLabelBox(
-                    {
-                        left: point.x - labelWidth / 2,
-                        right: point.x + labelWidth / 2,
-                        top: baseline - LABEL_FONT_SIZE - 4,
-                        bottom: baseline,
-                    },
-                    width,
-                    height,
-                    insets
-                ),
+                box,
             });
         }
 
         ctx.font = `bold ${LABEL_FONT_SIZE}px "Courier New", monospace`;
         ctx.textAlign = 'center';
-        for (const label of layoutLabels(candidates, { zoom: this.camera.zoom, padding: 3 })) {
+        for (const label of layoutLabels(candidates, {
+            zoom: this.camera.zoom,
+            padding: 3,
+            excludedRects: compact ? [] : toastRects,
+        })) {
             const box = label.box;
             const centerX = (box.left + box.right) / 2;
             ctx.fillStyle = 'rgba(3,8,12,0.72)';

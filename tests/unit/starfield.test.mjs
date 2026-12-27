@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+    bakeNebulaCanvas,
+    createNebulae,
     createStarfield,
     hexToRgba,
     STARFIELD_TILE,
@@ -39,6 +41,29 @@ test('star layers are deterministic, bounded and genuinely parallaxed', () => {
         }
     }
     assert.ok(total > 500);
+});
+
+test('nebulae are deterministic, bounded, low-alpha and three or four in count', () => {
+    for (const seed of [0, 1, 42, 20261201, 0xffffffff]) {
+        const clouds = createNebulae(seed);
+        assert.deepEqual(clouds, createNebulae(seed));
+        assert.ok(clouds.length === 3 || clouds.length === 4, `seed ${seed}`);
+        const hues = new Set(clouds.map((cloud) => cloud.color));
+        assert.ok(hues.size >= 2 && hues.size <= 3);
+        for (const cloud of clouds) {
+            assert.match(cloud.color, /^#[0-9a-f]{6}$/i);
+            assert.ok(cloud.alpha > 0 && cloud.alpha < 0.3);
+            assert.ok(cloud.x > 0 && cloud.x < 1 && cloud.y > 0 && cloud.y < 1);
+            assert.ok(cloud.radius > 0 && cloud.radius < 1);
+            assert.ok(cloud.aspect > 0 && cloud.rotation >= 0);
+        }
+    }
+    assert.notDeepEqual(createNebulae(42), createNebulae(43));
+});
+
+test('bakeNebulaCanvas is a no-op without a DOM (Node unit tests)', () => {
+    assert.equal(bakeNebulaCanvas(createNebulae(42), 1280, 720), null);
+    assert.equal(bakeNebulaCanvas([], 0, 0), null);
 });
 
 test('wrap handles negative camera offsets', () => {

@@ -1,6 +1,22 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createToastQueue } from '../../src/modules/Notify.js';
+import { createToastQueue, MAX_TOASTS } from '../../src/modules/Notify.js';
+
+test('the default toast capacity is three', () => {
+    assert.equal(MAX_TOASTS, 3);
+    const queue = createToastQueue();
+    let evicted = null;
+    for (let i = 0; i < 8; i++) {
+        const result = queue.add(`toast-${i}`, 'info', 3000);
+        if (result.evicted) evicted = result.evicted;
+    }
+    assert.equal(queue.size, 3);
+    assert.equal(evicted.message, 'toast-4');
+    assert.deepEqual(
+        queue.clear().map((entry) => entry.message),
+        ['toast-5', 'toast-6', 'toast-7']
+    );
+});
 
 test('toast queue keeps the newest entries and evicts the oldest past capacity', () => {
     const queue = createToastQueue(2);

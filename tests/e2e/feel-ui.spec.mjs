@@ -122,7 +122,7 @@ test('evicted toasts are removed from the DOM, not left lingering', async ({ pag
     await loadGame(page);
     await freezeClock(page);
 
-    // Fire more than MAX_TOASTS (5) in quick succession. Each eviction calls
+    // Fire more than MAX_TOASTS (3) in quick succession. Each eviction calls
     // dismissToast() on an entry queue.add() already shifted out; the node
     // must still be cleaned up on the bounded exit timer.
     await page.evaluate(async () => {
@@ -131,14 +131,14 @@ test('evicted toasts are removed from the DOM, not left lingering', async ({ pag
     });
     // Evicted nodes keep a leaving class for EXIT_MS (160ms) before removal.
     await expect(page.locator('#toasts .toast')).toHaveCount(8);
-    await expect(page.locator('#toasts .toast-leaving')).toHaveCount(3);
+    await expect(page.locator('#toasts .toast-leaving')).toHaveCount(5);
 
-    // Advance past the exit animation; the three evicted nodes must be gone.
+    // Advance past the exit animation; the five evicted nodes must be gone.
     await page.clock.runFor(200);
-    await expect(page.locator('#toasts .toast')).toHaveCount(5);
+    await expect(page.locator('#toasts .toast')).toHaveCount(3);
     await expect(page.locator('#toasts .toast-leaving')).toHaveCount(0);
 
-    // The remaining five must dismiss on their own timers.
+    // The remaining three must dismiss on their own timers.
     await page.clock.runFor(3100);
     await expect(page.locator('#toasts .toast')).toHaveCount(0);
     expect(consoleErrors, `console errors: ${consoleErrors.join('; ')}`).toEqual([]);
