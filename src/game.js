@@ -194,7 +194,7 @@ class Game {
             dayCache: new DayCache(),
             getSelected: () => this.uiManager.selectedSystem,
             openPlan: (toId) => this.planFromBestTrade(toId),
-            buyDepot: (systemIds) => this.uiManager.buyDepotsForTrade(systemIds),
+            buyDepot: (systemIds, toId) => this.uiManager.buyDepotsForTrade(systemIds, toId),
             cheapestTier: () => this.uiManager.cheapestShopTier(),
         });
         this.uiManager.setBestTradesPanel(this.bestTradesPanel);
