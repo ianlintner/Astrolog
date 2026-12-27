@@ -14,7 +14,7 @@ import {
 import { renderSelectedSystem } from './SelectedSystemPanel.js';
 import { bestTradesFrom } from './Planner.js';
 import { bestComparisonRoute, tierTradeoffs } from './TierBuyPanel.js';
-import { getTier } from './VehicleTiers.js';
+import { availableTierIds, getTier } from './VehicleTiers.js';
 import { resultText } from './CharterCopy.js';
 
 export class UIManager {
@@ -295,6 +295,11 @@ export class UIManager {
     }
 
     selectVehicleTier(tierId) {
+        const ids = availableTierIds(
+            this.vehicleManager.getCount(),
+            this.charter?.charterId ?? BALANCE.defaultCharter
+        );
+        if (!ids.includes(tierId)) return;
         const tier = getTier(tierId);
         this.selectedTierId = tier.id;
         this.refreshTierPanel();
@@ -317,6 +322,15 @@ export class UIManager {
     }
 
     refreshTierPanel() {
+        const ids = availableTierIds(
+            this.vehicleManager.getCount(),
+            this.charter?.charterId ?? BALANCE.defaultCharter
+        );
+        // Keep the shop's default selection (hauler) unless the saved choice
+        // is gone; the starter courier is offered as an extra visible option,
+        // never silently selected for the player.
+        if (!ids.includes(this.selectedTierId))
+            this.selectedTierId = ids.includes('hauler') ? 'hauler' : ids[0];
         const tier = getTier(this.selectedTierId);
         this.selectedTierId = tier.id;
         const name = document.getElementById('vehicle-tier-name');
@@ -334,16 +348,20 @@ export class UIManager {
         }
         if (options) {
             for (const option of options.querySelectorAll('[data-tier]')) {
+                const available = ids.includes(option.dataset.tier);
+                option.hidden = !available;
                 option.setAttribute('aria-pressed', String(option.dataset.tier === tier.id));
                 option.classList.toggle(
                     'tier-unaffordable',
-                    this.gameState.credits < getTier(option.dataset.tier).cost
+                    available && this.gameState.credits < getTier(option.dataset.tier).cost
                 );
             }
         }
         if (!readout) return;
         const route = this.comparisonRoute();
-        const rows = tierTradeoffs(route, this.eventManager ?? null);
+        const rows = tierTradeoffs(route, this.eventManager ?? null).filter((row) =>
+            ids.includes(row.id)
+        );
         const net = (row) => `${row.netPerDay >= 0 ? '+' : ''}${this.formatNumber(row.netPerDay)}`;
         const compact = (value) => `${Math.floor(value / 1000)}k`;
         readout.innerHTML = rows
@@ -510,6 +528,14 @@ export class UIManager {
 
     buyVehicle(button) {
         const tier = getTier(this.selectedTierId);
+        const ids = availableTierIds(
+            this.vehicleManager.getCount(),
+            this.charter?.charterId ?? BALANCE.defaultCharter
+        );
+        if (!ids.includes(tier.id)) {
+            toast('That freighter is no longer available.', 'error');
+            return;
+        }
         if (!this.gameState.spend(tier.cost)) {
             toast('Not enough credits!', 'error');
             this.sfx('error');

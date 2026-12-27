@@ -17,7 +17,7 @@
 export const VEHICLE_TIERS = Object.freeze({
     starter: Object.freeze({
         id: 'starter',
-        cost: 60000,
+        cost: 50000,
         capacity: 25,
         speed: 1.5,
         label: 'Starter Courier',

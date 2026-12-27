@@ -2,6 +2,7 @@
 // The BFS lives in Planner.bestTradesFrom; this module only renders rows and
 // delegates searching to a DayCache so selection/day changes are the only misses.
 import { bestTradesFrom } from './Planner.js';
+import { BALANCE } from './balance.js';
 
 const fmt = (value) =>
     Math.floor(value)
@@ -33,6 +34,12 @@ export function bestTradeRow(trade) {
         hops: trade.hops,
         ok: trade.ok,
         reason: trade.reason,
+        ...(trade.depotsNeeded === undefined
+            ? {}
+            : {
+                  depotsNeeded: trade.depotsNeeded,
+                  depotOutlay: trade.depotsNeeded * BALANCE.depotCost,
+              }),
     };
 }
 
@@ -67,9 +74,10 @@ export function bestTradesHtml(rows) {
                           row.saturation
                       )} cr/day</span>`
                     : '';
+            const hint = row.depotsNeeded > 0 ? ` (${fmt(row.depotOutlay)} cr depots)` : '';
             const reason = row.ok
                 ? ''
-                : ` <span class="best-trade-reason">${escapeHtml(row.reason ?? 'Unavailable')}</span>`;
+                : ` <span class="best-trade-reason">${escapeHtml(row.reason ?? 'Unavailable')}${hint}</span>`;
             const button = `<button type="button" data-plan-to="${row.toId}" ${
                 row.ok ? '' : 'disabled'
             }>Plan</button>`;

@@ -23,7 +23,7 @@ test('tier readout values all come from balance.js and the shared economy', () =
     const rows = tierTradeoffs(route);
     assert.deepEqual(
         rows.map((row) => row.id),
-        ['scout', 'hauler', 'liner']
+        ['starter', 'scout', 'hauler', 'liner']
     );
     for (const row of rows) {
         const tier = BALANCE.vehicleTiers[row.id];
@@ -40,11 +40,11 @@ test('tier readout values all come from balance.js and the shared economy', () =
     }
     assert.deepEqual(
         rows.map((row) => row.cost),
-        [230000, 240000, 480000]
+        [50000, 230000, 240000, 480000]
     );
     assert.deepEqual(
         rows.map((row) => row.capacity),
-        [50, 100, 220]
+        [25, 50, 100, 220]
     );
     assert.deepEqual(
         tierTradeoffs(),
@@ -72,7 +72,7 @@ test('bestComparisonRoute prefers the best active route then a planner candidate
 });
 
 test('map markers reuse one sprite shape with a tier size/colour hint', () => {
-    assert.deepEqual(Object.keys(TIER_MARKERS), ['scout', 'hauler', 'liner']);
+    assert.deepEqual(Object.keys(TIER_MARKERS), ['starter', 'scout', 'hauler', 'liner']);
     for (const tier of Object.values(BALANCE.vehicleTiers)) {
         const marker = tierMarker(tier.id);
         assert.equal(typeof marker.color, 'string');

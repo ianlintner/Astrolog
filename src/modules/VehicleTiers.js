@@ -64,7 +64,9 @@ export function starterOfferAvailable(fleetSize, charterId = BALANCE.defaultChar
  * only the permanent tiers.
  */
 export function availableTierIds(fleetSize, charterId = BALANCE.defaultCharter) {
-    return tierIds().filter((id) => id !== 'starter' || starterOfferAvailable(fleetSize, charterId));
+    return tierIds().filter(
+        (id) => id !== 'starter' || starterOfferAvailable(fleetSize, charterId)
+    );
 }
 
 // Stable tier ids, cheapest first; useful for reports and tests.

@@ -180,12 +180,16 @@ function buildPreview(ctx, from, to, path, vehicle, hasIdleFreighter, activeRout
         tripDays: 0,
         fuel: 0,
         options: [],
+        depotsNeeded: 0,
     };
     if (from.id === to.id) return { ...base, reason: 'From and To systems must be different' };
     if (!path) return { ...base, reason: `No hyperlane path between ${from.name} and ${to.name}` };
 
     const options = buildOptions(ctx, from, to, path, vehicle);
     const reason = blockedReason(ctx, from, to, options, activeRoutes, hasIdleFreighter);
+    const depotsNeeded = [from, to].filter(
+        (s) => (ctx.gameState?.getDepotCount?.(s.id) ?? 0) === 0
+    ).length;
     // Trip summary for the best option, with today's dispatch modifiers.
     const shown = { from: from.id, to: to.id, good: options[0]?.good ?? null, path };
     const events = eventAccessors(shown, ctx.eventManager);
@@ -198,6 +202,7 @@ function buildPreview(ctx, from, to, path, vehicle, hasIdleFreighter, activeRout
         fuel: fuelCost(path, events.fuel),
         speedMultiplier: events.speed,
         fuelMultiplier: events.fuel,
+        depotsNeeded,
         options,
     };
 }
@@ -286,8 +291,16 @@ export function bestTradesFrom(ctx, systemId, { limit = 3, vehicle } = {}) {
         const { options, ...summary } = preview;
         trades.push({ ...summary, ...options[0] });
     }
+    // Actionable trades come first: a disabled "best" row hides the useful
+    // decision behind "Needs a depot" / "No idle freighter" while a cheaper,
+    // enabled route sits below it. Keep blocked rows visible with their reason
+    // and numbers, but never let them outrank a route the player can press now.
     trades.sort(
-        (a, b) => b.deltaNetPerDay - a.deltaNetPerDay || b.netPerDay - a.netPerDay || a.to - b.to
+        (a, b) =>
+            Number(b.ok) - Number(a.ok) ||
+            b.deltaNetPerDay - a.deltaNetPerDay ||
+            b.netPerDay - a.netPerDay ||
+            a.to - b.to
     );
     return trades.slice(0, Math.max(0, limit));
 }

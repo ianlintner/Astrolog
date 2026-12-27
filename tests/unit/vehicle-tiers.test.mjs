@@ -8,8 +8,10 @@ import { SaveManager } from '../../src/modules/SaveManager.js';
 import { VehicleManager } from '../../src/modules/Vehicle.js';
 import {
     DEFAULT_TIER,
+    availableTierIds,
     getTier,
     pickTier,
+    starterOfferAvailable,
     tierDailyNet,
     tierMix,
 } from '../../src/modules/VehicleTiers.js';
@@ -26,8 +28,10 @@ function candidateRoute(profit = 70) {
     };
 }
 
-test('exactly three tiers come from balance.js, with a frozen default', () => {
-    assert.deepEqual(Object.keys(VEHICLE_TIERS), ['scout', 'hauler', 'liner']);
+test('four tiers come from balance.js, with a frozen default', () => {
+    // Three permanent tiers keep the calibrated bands; the starter courier is
+    // a one-time offer outside pickTier, so it cannot distort the economy.
+    assert.deepEqual(Object.keys(VEHICLE_TIERS), ['starter', 'scout', 'hauler', 'liner']);
     assert.ok(Object.isFrozen(VEHICLE_TIERS));
     for (const tier of Object.values(VEHICLE_TIERS)) assert.ok(Object.isFrozen(tier));
     assert.equal(DEFAULT_VEHICLE_TIER, 'hauler');
@@ -37,6 +41,26 @@ test('exactly three tiers come from balance.js, with a frozen default', () => {
     assert.equal(BALANCE.vehicleCost, VEHICLE_TIERS.hauler.cost);
     assert.equal(VEHICLE_TIERS.hauler.capacity, 100);
     assert.equal(VEHICLE_TIERS.hauler.speed, 1);
+});
+
+test('starter courier is a one-time offer on the standard charter only', () => {
+    assert.deepEqual(availableTierIds(2, 'standard'), ['starter', 'scout', 'hauler', 'liner']);
+    assert.deepEqual(availableTierIds(3, 'standard'), ['scout', 'hauler', 'liner']);
+    assert.deepEqual(availableTierIds(2, 'express'), ['scout', 'hauler', 'liner']);
+    assert.equal(starterOfferAvailable(2, 'standard'), true);
+    assert.equal(starterOfferAvailable(3, 'standard'), false);
+    assert.equal(starterOfferAvailable(2, 'express'), false);
+    // The offer is cheap enough to buy around day 8-10 on the recorded runs.
+    assert.equal(VEHICLE_TIERS.starter.cost, 50000);
+    assert.ok(VEHICLE_TIERS.starter.capacity < VEHICLE_TIERS.scout.capacity);
+});
+
+test('pickTier ignores the starter offer so AI and balance bands are unchanged', () => {
+    assert.equal(pickTier(1000000, 1000, candidateRoute()), VEHICLE_TIERS.hauler);
+    for (let credits = 0; credits <= 600000; credits += 40000) {
+        const tier = pickTier(credits, 1000, candidateRoute());
+        assert.notEqual(tier?.id, 'starter');
+    }
 });
 
 test('getTier falls back to the default for unknown or missing ids', () => {

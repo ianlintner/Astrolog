@@ -237,7 +237,8 @@ function greedyTurn(world) {
             : null;
         if (
             offerCandidate &&
-            tierDailyNet(offerCandidate, offer, world.eventManager) > BALANCE.dailyUpkeepPerVehicle &&
+            tierDailyNet(offerCandidate, offer, world.eventManager) >
+                BALANCE.dailyUpkeepPerVehicle &&
             offerCandidate.outlay + offer.cost + GREEDY.cashBuffer <= gameState.credits
         ) {
             gameState.spend(offer.cost);

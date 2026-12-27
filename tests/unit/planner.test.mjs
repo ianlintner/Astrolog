@@ -40,6 +40,25 @@ function giveDepots(world, ...ids) {
     for (const id of ids) world.gameState.addDepot(id);
 }
 
+test('best trades put actionable routes ahead of depot-blocked ones', () => {
+    const world = freshWorld(42);
+    const { from, to } = findPair(world, (f, t) => profitableGoods(f, t).length > 0);
+    // Only the origin has a depot: routes to `to` are actionable, all others
+    // are blocked by "Needs a depot" even if their delta would rank higher.
+    giveDepots(world, from.id);
+    const rows = bestTradesFrom(world, from.id, { limit: 8 });
+    const blocked = rows.filter((r) => !r.ok);
+    if (blocked.length > 0) {
+        assert.ok(rows[0].ok, 'the first row must be pressable');
+        const firstBlocked = rows.findIndex((r) => !r.ok);
+        assert.ok(
+            rows.slice(0, firstBlocked).every((r) => r.ok),
+            'all actionable rows must precede blocked ones'
+        );
+        assert.ok(blocked.every((r) => r.depotsNeeded >= 1));
+    }
+});
+
 test('options[0] equals what the game computes for the created route', () => {
     const world = freshWorld();
     const { from, to } = findPair(world, (f, t) => profitableGoods(f, t).length > 0);

@@ -8,6 +8,7 @@ import { getTier, tierDailyNet } from './VehicleTiers.js';
 // Map marker hints reuse the existing freighter sprite: same shape, tier-sized
 // and tier-tinted. Presentation only; no gameplay values live here.
 export const TIER_MARKERS = Object.freeze({
+    starter: Object.freeze({ color: '#8f8', radius: 3 }),
     scout: Object.freeze({ color: '#0ff', radius: 3 }),
     hauler: Object.freeze({ color: '#fff2a8', radius: 4 }),
     liner: Object.freeze({ color: '#f80', radius: 6 }),
