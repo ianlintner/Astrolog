@@ -93,21 +93,33 @@ export function bakeNebulaCanvas(nebulae, width, height) {
         const cx = cloud.x * canvas.width;
         const cy = cloud.y * canvas.height;
         const radius = cloud.radius * Math.min(canvas.width, canvas.height) * 2;
-        ctx.save();
-        ctx.translate(cx, cy);
-        ctx.rotate(cloud.rotation);
-        ctx.scale(1, cloud.aspect);
-        const gradient = ctx.createRadialGradient(0, 0, 0, 0, 0, radius);
-        gradient.addColorStop(0, hexToRgba(cloud.color, cloud.alpha));
-        gradient.addColorStop(0.45, hexToRgba(cloud.color, cloud.alpha * 0.5));
-        gradient.addColorStop(1, hexToRgba(cloud.color, 0));
-        ctx.fillStyle = gradient;
-        ctx.beginPath();
-        ctx.arc(0, 0, radius, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
+        // Paint nine copies (the primary plus each one-tile neighbour). The
+        // parallax layer wraps this bitmap, so a cloud clipped at an edge must
+        // continue on the opposite edge; otherwise the seam shows as a hard
+        // RGB jump when the two halves are placed side by side.
+        for (const dx of [-canvas.width, 0, canvas.width]) {
+            for (const dy of [-canvas.height, 0, canvas.height]) {
+                paintCloud(ctx, cx + dx, cy + dy, radius, cloud);
+            }
+        }
     }
     return canvas;
+}
+
+function paintCloud(ctx, cx, cy, radius, cloud) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(cloud.rotation);
+    ctx.scale(1, cloud.aspect);
+    const gradient = ctx.createRadialGradient(0, 0, 0, 0, 0, radius);
+    gradient.addColorStop(0, hexToRgba(cloud.color, cloud.alpha));
+    gradient.addColorStop(0.45, hexToRgba(cloud.color, cloud.alpha * 0.5));
+    gradient.addColorStop(1, hexToRgba(cloud.color, 0));
+    ctx.fillStyle = gradient;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
 }
 
 // StarSystem stores a colour but no spectral type. Deriving the glow class from

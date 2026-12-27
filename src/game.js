@@ -122,6 +122,12 @@ class Game {
             this.aiCompetitorManager
         );
         this.renderer.setEventManager(this.eventManager);
+        // The renderer is created after startNewGame()/loadSavedGame(), so
+        // their resetBackdrop() calls are no-ops on a cold boot. Bake the
+        // backdrop from the active world seed here as well; both launch paths
+        // (fresh ?seed= and save reload) then share the same cloud layout as
+        // an in-place New Charter.
+        this.renderer.resetBackdrop(this.random.seed);
 
         // Keep the canvas CSS size and backing store in sync after the
         // renderer exists so camera maths uses logical (CSS) pixels.

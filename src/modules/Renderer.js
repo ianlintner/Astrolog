@@ -365,30 +365,78 @@ export class Renderer {
         if (this.floaters.length > 24) this.floaters.shift();
     }
 
+    // Draw coalesced readouts in screen space. Floaters from the same system
+    // merge inside 800ms; any remaining glyph boxes (including nearby systems
+    // and age-drifted readouts just outside the window) are pushed apart by a
+    // collision pass so numbers never smear over each other.
     renderDeliveryFloaters(ctx) {
         const lifetime = 1000;
         const now = Date.now();
         this.floaters = this.floaters.filter((floater) => now - floater.born < lifetime);
-        // Vertical stagger per system so multiple concurrent systems never
-        // smear their readouts over each other.
-        const lanes = new Map();
-        for (const floater of this.floaters) {
-            const lane = lanes.get(floater.id) ?? 0;
-            lanes.set(floater.id, lane + 1);
-            const age = Math.max(0, Math.min(1, (now - floater.born) / lifetime));
-            const point = this.worldToScreen(floater.x, floater.y);
-            ctx.save();
-            ctx.globalAlpha = 1 - age;
-            ctx.fillStyle = '#8dff9f';
-            ctx.font = 'bold 13px Courier New';
-            ctx.textAlign = 'center';
-            ctx.fillText(
-                `+${Math.floor(floater.amount)} cr`,
-                point.x,
-                point.y - 14 - lane * 16 - age * 28
-            );
-            ctx.restore();
+        ctx.save();
+        ctx.font = 'bold 13px Courier New';
+        ctx.textAlign = 'center';
+        const drawn = this.floaters
+            .map((floater) => {
+                const age = Math.max(0, Math.min(1, (now - floater.born) / lifetime));
+                const point = this.worldToScreen(floater.x, floater.y);
+                const text = `+${Math.floor(floater.amount)} cr`;
+                return {
+                    text,
+                    x: point.x,
+                    y: point.y - 14 - age * 28,
+                    width: ctx.measureText(text).width,
+                    height: 16,
+                    alpha: 1 - age,
+                };
+            })
+            .sort((a, b) => a.y - b.y);
+
+        // Settle each glyph below every glyph already placed above it. The
+        // pass uses the same boxes fillText paints, so a 16px lane offset can
+        // never be cancelled by the age drift of an older floater.
+        const placed = [];
+        for (const glyph of drawn) {
+            const box = () => ({
+                left: glyph.x - glyph.width / 2,
+                right: glyph.x + glyph.width / 2,
+                top: glyph.y - glyph.height,
+                bottom: glyph.y + 3,
+            });
+            // Re-check after every push: a later neighbour may need us lower
+            // still. The pass is bounded by the number of live floaters.
+            for (let pass = 0; pass < drawn.length; pass++) {
+                let moved = false;
+                const a = box();
+                for (const other of placed) {
+                    const b = {
+                        left: other.x - other.width / 2,
+                        right: other.x + other.width / 2,
+                        top: other.y - other.height,
+                        bottom: other.y + 3,
+                    };
+                    if (
+                        a.left < b.right &&
+                        a.right > b.left &&
+                        a.top < b.bottom &&
+                        a.bottom > b.top
+                    ) {
+                        glyph.y = b.bottom + glyph.height;
+                        moved = true;
+                        break;
+                    }
+                }
+                if (!moved) break;
+            }
+            placed.push(glyph);
         }
+
+        for (const glyph of drawn) {
+            ctx.globalAlpha = Math.max(0, glyph.alpha);
+            ctx.fillStyle = '#8dff9f';
+            ctx.fillText(glyph.text, glyph.x, glyph.y);
+        }
+        ctx.restore();
     }
 
     renderHyperLanes(ctx) {
@@ -442,7 +490,11 @@ export class Renderer {
                 // Draw vehicle at its smoothly interpolated VISUAL position.
                 // vehicle.position (simulation state) is never mutated here.
                 // Storms slow the visual trip exactly as they slow the sim.
-                const events = this.eventManager?.speedMultiplier(route) ?? 1;
+                // Use the multiplier of the upcoming tick, not the currently
+                // active one: the sim expires modifiers before advancing, so
+                // a storm ending on this tick must not slow the interpolated
+                // delta (otherwise ships jump when the day turns over).
+                const events = this.eventSpeedForNextDay(route);
                 const perDay = tripProgress(route.path, vehicle.speed, events);
                 const drawnFraction = visualPosition(vehicle.position, perDay, this.dayProgress);
                 const { x: vx, y: vy } = pointOnPath(
@@ -461,6 +513,21 @@ export class Renderer {
                 this.drawShip(ctx, vx, vy, heading, marker, vehicle.tier);
             }
         });
+    }
+
+    // Event multiplier for the day the simulation is about to advance into.
+    // Falls back to the current multiplier when the event manager does not
+    // expose the day-aware accessor (older saves / test doubles).
+    eventSpeedForNextDay(route) {
+        if (!this.eventManager) return 1;
+        const day = this.gameState?.day;
+        if (
+            typeof this.eventManager.speedMultiplierForNextDay === 'function' &&
+            day !== undefined
+        ) {
+            return this.eventManager.speedMultiplierForNextDay(route, day);
+        }
+        return this.eventManager.speedMultiplier?.(route) ?? 1;
     }
 
     // Heading of the current path segment: ships point where they are going,
@@ -547,7 +614,7 @@ export class Renderer {
 
                     // Draw AI vehicle at an interpolated visual position only.
                     if (!route.path || route.path.length < 2) return;
-                    const events = this.eventManager?.speedMultiplier(route) ?? 1;
+                    const events = this.eventSpeedForNextDay(route);
                     const perDay = tripProgress(route.path, vehicle.speed, events);
                     const drawnFraction = visualPosition(
                         vehicle.position,
@@ -625,15 +692,18 @@ export class Renderer {
                 ctx.strokeRect(x - 12, y - 12, 24, 24);
             }
 
-            // Visual hub tiers: a depot ring plus one chevron notch per
-            // warehouse level makes developed hubs readable at a glance.
-            if (hasDepot) {
-                const notches = Math.min(4, this.gameState.getWarehouseCount(system.id));
+            // Visual hub tiers: a ring for any owned infrastructure (the UI
+            // allows warehouses without a depot), plus one chevron notch per
+            // warehouse level. Counts above four also get an explicit badge
+            // so a fifth warehouse is never mistaken for a fourth.
+            const warehouseCount = this.gameState.getWarehouseCount(system.id);
+            if (hasDepot || hasWarehouse) {
                 ctx.strokeStyle = 'rgba(109,255,138,0.5)';
                 ctx.lineWidth = 1;
                 ctx.beginPath();
                 ctx.arc(x, y, 16, 0, Math.PI * 2);
                 ctx.stroke();
+                const notches = Math.min(4, warehouseCount);
                 ctx.lineWidth = 2;
                 ctx.strokeStyle = '#67e8f9';
                 for (let i = 0; i < notches; i++) {
@@ -645,6 +715,12 @@ export class Renderer {
                     ctx.lineTo(nx + 2, ny);
                     ctx.lineTo(nx - 2, ny + 2);
                     ctx.stroke();
+                }
+                if (warehouseCount > 4) {
+                    ctx.fillStyle = '#67e8f9';
+                    ctx.font = 'bold 10px "Courier New", monospace';
+                    ctx.textAlign = 'center';
+                    ctx.fillText(`×${warehouseCount}`, x + 24, y + 4);
                 }
             }
 
@@ -742,11 +818,17 @@ export class Renderer {
         const liveToastBottom = toastRects.length
             ? Math.max(...toastRects.map((r) => r.bottom))
             : 0;
-        const compact = width <= 600 || this.touchMode;
+        // The contract's breakpoint is the VIEWPORT, not the canvas: a narrow
+        // canvas on a desktop window still has desktop toast placement, and a
+        // phone viewport keeps the full-width toast band even if the canvas is
+        // wider. Touch capability remains a phone signal.
+        const compact =
+            (typeof window !== 'undefined' && window.innerWidth <= 600) || this.touchMode;
+
+        const legend = this.legendHitBox();
         // On a phone every label must clear the toast band; on desktop only
         // excluded ordinary labels and shifted kept labels need to.
         const labelTop = compact ? Math.max(58, liveToastBottom + 6) : 52;
-        const legend = this.legendHitBox();
         const insets = {
             margin: 4,
             top: labelTop,
@@ -787,19 +869,39 @@ export class Renderer {
             );
 
             if (!compact && keep) {
-                // Desktop: kept labels always draw, so move a colliding one
-                // below the toast band rather than hiding it.
+                // Desktop: kept labels normally draw, so move a colliding one
+                // below the toast band rather than hiding it. Only the toasts
+                // that actually overlap the label's column matter; shifting
+                // for a toast elsewhere in the banner would waste vertical
+                // space and push labels off a short canvas.
+                const boxHeight = box.bottom - box.top;
+                let neededTop = insets.margin + insets.top;
                 for (const rect of toastRects) {
                     if (!boxesOverlap(rect, box, 3)) continue;
-                    const boxHeight = box.bottom - box.top;
-                    const shiftedTop = Math.min(rect.bottom + 4, maxBottom - boxHeight);
+                    neededTop = Math.max(neededTop, rect.bottom + 4);
+                }
+                if (neededTop > insets.margin + insets.top) {
                     box = {
                         left: box.left,
-                        top: shiftedTop,
+                        top: neededTop,
                         right: box.right,
-                        bottom: shiftedTop + boxHeight,
+                        bottom: neededTop + boxHeight,
                     };
                 }
+            }
+
+            // Final painted-bounds gate. When the toast band plus legend leave
+            // too little height, a clamped box can exceed maxBottom or still
+            // touch a toast; dropping it is the only way to keep the no-overlap
+            // promise on a short viewport.
+            const minTop = insets.margin + insets.top;
+            if (
+                box.top < minTop - 0.01 ||
+                box.bottom > maxBottom + 0.01 ||
+                box.bottom <= box.top ||
+                toastRects.some((rect) => boxesOverlap(rect, box, 0))
+            ) {
+                continue;
             }
 
             candidates.push({
