@@ -505,6 +505,55 @@ for (const viewport of [
         expect(result.viewportWidth).toBe(viewport.width);
         expect(result.collisions, 'no drawn label may touch a live toast').toBe(0);
         expect(result.outside, 'every drawn label stays on the canvas').toBe(0);
+
+        if (viewport.width === 900) {
+            // The review's desktop-window-with-narrow-canvas case: the canvas
+            // is 550px but the viewport is 900px, so desktop toast placement
+            // still applies. Labels must not touch toasts OR the legend.
+            const narrow = await page.evaluate(() => {
+                const renderer = window.__astrolog.renderer;
+                renderer.setViewport(550, 342, 1);
+                const ctx = renderer.ctx;
+                const canvasRect = renderer.canvas.getBoundingClientRect();
+                const toasts = [...document.querySelectorAll('#toasts .toast:not(.toast-leaving)')]
+                    .map((node) => {
+                        const r = node.getBoundingClientRect();
+                        return {
+                            left: r.left - canvasRect.left,
+                            top: r.top - canvasRect.top,
+                            right: r.right - canvasRect.left,
+                            bottom: r.bottom - canvasRect.top,
+                        };
+                    })
+                    .filter((r) => r.right > 0 && r.left < 550);
+                const legend = renderer.legendHitBox();
+                const plates = [];
+                const fillRect = ctx.fillRect.bind(ctx);
+                ctx.fillRect = (x, y, w, h) => {
+                    if (String(ctx.fillStyle).replace(/\s/g, '') === 'rgba(3,8,12,0.72)') {
+                        plates.push({ left: x, top: y, right: x + w, bottom: y + h });
+                    }
+                    return fillRect(x, y, w, h);
+                };
+                try {
+                    renderer.renderLabels(ctx);
+                } finally {
+                    ctx.fillRect = fillRect;
+                }
+                const hit = (a, b) =>
+                    a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+                return {
+                    toasts: plates.filter((p) => toasts.some((t) => hit(p, t))).length,
+                    legend: plates.filter((p) => hit(p, legend)).length,
+                    outside: plates.filter((p) => p.right > 553 || p.bottom > 345).length,
+                    viewportWidth: window.innerWidth,
+                };
+            });
+            expect(narrow.viewportWidth).toBe(900);
+            expect(narrow.toasts, 'narrow canvas still uses desktop toast rules').toBe(0);
+            expect(narrow.legend, 'labels must not cover the legend').toBe(0);
+            expect(narrow.outside, 'labels stay inside the narrow canvas').toBe(0);
+        }
     });
 }
 
