@@ -9,6 +9,7 @@ import {
     tripDays,
     tripProgress,
 } from './Economy.js';
+import { BALANCE } from './balance.js';
 import { DEFAULT_TIER } from './VehicleTiers.js';
 
 // The stand-in freighter used when none is idle (matches VehicleManager's default).
@@ -19,6 +20,23 @@ const STAND_IN_VEHICLE = Object.freeze({
 });
 
 // ctx = { starSystemManager, gameState, vehicleManager, routeManager, marketPressure }
+
+// The systems a route from `from` to `to` still needs a depot at: every depot
+// rule asks "is there one here?", so the setup an affordable lane costs is one
+// depot per missing end, at the same price the Buy Depot button charges.
+export function depotsMissing(ctx, from, to) {
+    return [from, to].filter((s) => (ctx.gameState?.getDepotCount?.(s.id) ?? 0) === 0);
+}
+
+// Read-only view of gameState with one depot at each of `systemIds`, so a
+// preview can be priced exactly as it will run once those depots are built
+// (a depot changes nothing about a market, only whether the lane is allowed).
+function withDepots(gameState, systemIds) {
+    if (!gameState || typeof gameState.getDepotCount !== 'function') return gameState;
+    const view = Object.create(gameState);
+    view.getDepotCount = (id) => (systemIds.includes(id) ? 1 : gameState.getDepotCount(id));
+    return view;
+}
 
 function idleVehicle(ctx) {
     return ctx.vehicleManager?.getAvailableVehicles?.()[0] ?? null;
@@ -153,7 +171,7 @@ function buildOptions(ctx, from, to, path, vehicle) {
 function blockedReason(ctx, from, to, options, activeRoutes, hasIdleFreighter) {
     if (options.length === 0) return `No profitable good between ${from.name} and ${to.name}`;
 
-    const missing = [from, to].filter((s) => (ctx.gameState?.getDepotCount?.(s.id) ?? 0) === 0);
+    const missing = depotsMissing(ctx, from, to);
     if (missing.length > 0) return `Needs a depot at ${missing.map((s) => s.name).join(' and ')}`;
 
     const full = [from, to].filter(
@@ -187,9 +205,8 @@ function buildPreview(ctx, from, to, path, vehicle, hasIdleFreighter, activeRout
 
     const options = buildOptions(ctx, from, to, path, vehicle);
     const reason = blockedReason(ctx, from, to, options, activeRoutes, hasIdleFreighter);
-    const depotsNeeded = [from, to].filter(
-        (s) => (ctx.gameState?.getDepotCount?.(s.id) ?? 0) === 0
-    ).length;
+    const missing = depotsMissing(ctx, from, to);
+    const depotsNeeded = missing.length;
     // Trip summary for the best option, with today's dispatch modifiers.
     const shown = { from: from.id, to: to.id, good: options[0]?.good ?? null, path };
     const events = eventAccessors(shown, ctx.eventManager);
@@ -269,16 +286,35 @@ function pathsFrom(starSystemManager, sourceId) {
     return order.slice(1).map((id) => ({ id, path: pathTo(id) }));
 }
 
-export function bestTradesFrom(ctx, systemId, { limit = 3, vehicle } = {}) {
+// Next step a trade row can offer, given the player's bank and the setup
+// (depots) the trade still needs. The shop's default selection is never the
+// cheapest tier, so the row names the tier the player must pick before buying.
+function setupFor(trade, credits, cheapestTier) {
+    if (!(trade.depotsNeeded > 0)) return null;
+    const depotOutlay = trade.depotsNeeded * BALANCE.depotCost;
+    if (!cheapestTier || credits < depotOutlay + cheapestTier.cost) return null;
+    return { depotOutlay, tierCost: cheapestTier.cost, tierLabel: cheapestTier.label };
+}
+
+// Trades reachable from `systemId`, ranked: rows the player can press now
+// first (enabled Plan), then rows that are only an affordable depot away
+// (Plan opens the preview; the row offers the depot purchase as the next
+// step), then everything still blocked, each by its prospective daily net.
+// A depot-blocked lane is priced as it will run once its depot exists (a depot
+// opens the lane and changes no market), so the best affordable lane outranks
+// a cheaper lane that earns less, and the panel's Plan button leads to the
+// best row rather than sitting disabled behind "Needs a depot".
+export function bestTradesFrom(ctx, systemId, { limit = 3, vehicle, credits, cheapestTier } = {}) {
     const from = ctx.starSystemManager.getSystem(systemId);
     if (!from) return [];
     const resolved = resolveVehicle(ctx, vehicle);
     const activeRoutes = activePlayerRoutes(ctx);
+    const bank = Number.isFinite(credits) ? credits : (ctx.gameState?.credits ?? 0);
 
     const trades = [];
     for (const { id, path } of pathsFrom(ctx.starSystemManager, systemId)) {
         const to = ctx.starSystemManager.getSystem(id);
-        const preview = buildPreview(
+        let preview = buildPreview(
             ctx,
             from,
             to,
@@ -288,16 +324,30 @@ export function bestTradesFrom(ctx, systemId, { limit = 3, vehicle } = {}) {
             activeRoutes
         );
         if (preview.options.length === 0) continue;
+        if (preview.depotsNeeded > 0) {
+            // Preview once the missing depots exist so the lane is priced as it
+            // will run. If it still cannot be created (port slots full, no idle
+            // freighter) keep the real preview and its real reason.
+            const opened = buildPreview(
+                { ...ctx, gameState: withDepots(ctx.gameState, depotsMissing(ctx, from, to)) },
+                from,
+                to,
+                path,
+                resolved.vehicle,
+                resolved.idle,
+                activeRoutes
+            );
+            if (opened.ok) preview = opened;
+        }
         const { options, ...summary } = preview;
-        trades.push({ ...summary, ...options[0] });
+        const trade = { ...summary, ...options[0] };
+        const setup = trade.ok ? null : setupFor(trade, bank, cheapestTier);
+        trades.push({ ...trade, setup });
     }
-    // Actionable trades come first: a disabled "best" row hides the useful
-    // decision behind "Needs a depot" / "No idle freighter" while a cheaper,
-    // enabled route sits below it. Keep blocked rows visible with their reason
-    // and numbers, but never let them outrank a route the player can press now.
+    const rank = (trade) => (trade.ok ? 2 : trade.setup ? 1 : 0);
     trades.sort(
         (a, b) =>
-            Number(b.ok) - Number(a.ok) ||
+            rank(b) - rank(a) ||
             b.deltaNetPerDay - a.deltaNetPerDay ||
             b.netPerDay - a.netPerDay ||
             a.to - b.to

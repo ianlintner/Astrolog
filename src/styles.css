@@ -272,6 +272,14 @@ button:disabled {
     border-color: #3c503c;
 }
 
+.best-trade-setup {
+    margin-left: var(--space-1);
+}
+
+.best-trade-depot-cost {
+    color: var(--color-amber);
+}
+
 #route-form-advanced summary {
     cursor: pointer;
     color: var(--color-green);

@@ -236,6 +236,9 @@ export class UIManager {
                 vehicleManager: this.vehicleManager,
                 routeManager: this.routeManager,
                 selectedTierId: this.selectedTierId,
+                // The shop's tier list depends on the charter: without this
+                // the hint names the courier an Express charter never offers.
+                charterId: this.charter?.charterId ?? BALANCE.defaultCharter,
             },
         });
     }
@@ -253,6 +256,39 @@ export class UIManager {
     // The best-trades panel is a focused module; UIManager only wires refresh calls.
     setBestTradesPanel(panel) {
         this.bestTradesPanel = panel;
+    }
+
+    // Shop tiers the active charter offers at the current fleet size: the
+    // cheapest one is what a trade row's "Buy depot" step has to afford.
+    cheapestShopTier() {
+        const ids = availableTierIds(
+            this.vehicleManager.getCount(),
+            this.charter?.charterId ?? BALANCE.defaultCharter
+        );
+        return ids.map((id) => getTier(id)).sort((a, b) => a.cost - b.cost)[0] ?? null;
+    }
+
+    // Buy the depots a best-trades row still needs (one per missing end) and
+    // leave the row ready to plan. Same toast/sfx/onboarding path as the Buy
+    // Depot button; nothing is bought that the balance cannot cover.
+    buyDepotsForTrade(systemIds) {
+        const bought = [];
+        for (const id of systemIds ?? []) {
+            const system = this.starSystemManager.getSystem(id);
+            if (!system || this.gameState.getDepotCount(id) > 0) continue;
+            if (!this.gameState.spend(BALANCE.depotCost)) {
+                toast('Not enough credits!', 'error');
+                this.sfx('error');
+                break;
+            }
+            this.gameState.addDepot(id);
+            bought.push(system.name);
+        }
+        if (bought.length === 0) return;
+        toast(`Depot purchased at ${bought.join(' and ')}.`, 'success');
+        this.sfx('purchase');
+        this.notifyOnboarding('depot', { depotCount: this.gameState.getTotalDepots() });
+        this.updateAll();
     }
 
     setCharter(charter) {
@@ -674,6 +710,9 @@ export class UIManager {
         this.updateExclusiveRouteSelector();
         this.updateAICompetitors();
         this.updateCharter();
+        // A day tick moves credits past tier prices: refresh the shop's
+        // affordability classes here or they go stale until the next purchase.
+        this.refreshTierPanel();
     }
 
     // Semantic HUD colour: warning (amber) for a positive-but-thin buffer,
